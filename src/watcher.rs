@@ -19,7 +19,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MOD_NOREPEAT, RegisterHotK
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::win::{self, Hwnd, Original};
-use crate::zones::{Rect, Zone};
+use crate::zones::{Custom, Rect, Zone};
 use crate::{Game, KeySet, Order, Settings, Zones};
 
 /// The windows the worker holds, with how they were before – shared with the program, so that quitting gives
@@ -30,8 +30,6 @@ pub type Taken = Arc<Mutex<HashMap<Hwnd, Original>>>;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GameState {
     NotRunning,
-    /// The window is there; the entry's waiting time runs.
-    Waiting,
     Held,
     /// The game keeps changing its size back.
     Refused,
@@ -83,16 +81,19 @@ fn taken(set: KeySet) -> bool {
 pub const WM_WAKE: u32 = WM_APP + 1;
 
 /// How the worker treats a held window.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct Target {
     zone: Zone,
+    custom: Custom,
     borderless: bool,
     on_top: bool,
+    /// The mouse stays inside the window while the game is active.
+    mouse: bool,
 }
 
 impl Target {
     fn of(game: &Game) -> Target {
-        Target { zone: game.zone, borderless: game.borderless, on_top: game.on_top }
+        Target { zone: game.zone, custom: game.custom.clone(), borderless: game.borderless, on_top: game.on_top, mouse: game.mouse }
     }
 }
 
@@ -118,6 +119,8 @@ const FIX_TIME: Duration = Duration::from_secs(2);
 const LOOK: Duration = Duration::from_secs(1);
 /// The list of windows on the page is built again this long after windows came or went – once for a burst.
 const LIST_DELAY: Duration = Duration::from_millis(500);
+/// While the mouse is held: the look whether Windows (or the game) let it go – it is held again at once.
+const CLIP_LOOK: Duration = Duration::from_millis(50);
 
 // ---------- the events from Windows ----------
 
@@ -143,8 +146,6 @@ pub struct Watcher {
     settings: Settings,
     taken: Taken,
     held: HashMap<Hwnd, Held>,
-    /// Process → when to take its window, and the entry's exe (lower case).
-    pending: HashMap<u32, (Instant, String)>,
     /// Process → exe (lower case): "Give the frame back" – left alone.
     released: HashMap<u32, String>,
     hooks: Vec<HWINEVENTHOOK>,
@@ -157,6 +158,10 @@ pub struct Watcher {
     listed: Vec<Hwnd>,
     list_due: Option<Instant>,
     last_look: Instant,
+    /// The game the mouse is held for, and where – only this rectangle is let go again (a clip set by someone
+    /// else stays).
+    clip: Option<(Hwnd, Rect)>,
+    last_clip: Instant,
 }
 
 fn key(exe: &str) -> String {
@@ -169,7 +174,6 @@ impl Watcher {
             settings,
             taken,
             held: HashMap::new(),
-            pending: HashMap::new(),
             released: HashMap::new(),
             hooks: vec![],
             moves: HashMap::new(),
@@ -178,6 +182,8 @@ impl Watcher {
             listed: vec![],
             list_due: Some(Instant::now()),
             last_look: Instant::now(),
+            clip: None,
+            last_clip: Instant::now(),
         }
     }
 
@@ -202,6 +208,7 @@ impl Watcher {
 
     /// Stops watching and gives every window back.
     pub fn stop(&mut self) {
+        self.free_mouse();
         for hwnd in self.held.keys().copied().collect::<Vec<_>>() {
             self.give_back(hwnd);
         }
@@ -209,7 +216,6 @@ impl Watcher {
             unsafe { UnhookWinEvent(h) };
         }
         self.keys(None);
-        self.pending.clear();
         self.released.clear();
     }
 
@@ -266,12 +272,10 @@ impl Watcher {
         }
         // A zone chosen anew for a released game: it is wanted back.
         for g in &self.settings.games {
-            if old.games.iter().any(|o| key(&o.exe) == key(&g.exe) && o.zone != g.zone) {
+            if old.games.iter().any(|o| key(&o.exe) == key(&g.exe) && (o.zone != g.zone || o.custom != g.custom)) {
                 self.released.retain(|_, exe| *exe != key(&g.exe));
             }
         }
-        let settings = &self.settings;
-        self.pending.retain(|_, (_, exe)| settings.games.iter().any(|g| g.enabled && key(&g.exe) == *exe));
         self.keys(self.settings.hotkeys.then_some(self.settings.keys));
         self.scan();
     }
@@ -286,7 +290,6 @@ impl Watcher {
                         self.give_back(hwnd);
                         self.released.insert(pid, exe.clone());
                     }
-                    self.pending.retain(|_, (_, e)| *e != exe);
                 }
                 Order::Retake(exe) => {
                     let exe = key(&exe);
@@ -301,25 +304,18 @@ impl Watcher {
     /// there already.
     fn scan(&mut self) {
         for w in win::windows() {
-            self.seen(&w, false);
+            self.seen(&w);
         }
     }
 
-    /// A window that could be a game. `fresh`: it has just appeared – then the entry's waiting time runs first,
-    /// so the game can finish building its window.
-    fn seen(&mut self, w: &win::Window, fresh: bool) {
+    /// A window that could be a game: taken at once. A game that rebuilds its window right after starting gets
+    /// it put back at once as well (the move event) – no waiting time needed (the Rayman script waited 3 s).
+    fn seen(&mut self, w: &win::Window) {
         let exe = key(&w.exe);
-        let Some(game) = self.game(&exe) else { return };
-        let delay = Duration::from_secs(game.delay as u64);
-        if self.held.values().any(|h| h.pid == w.pid) || self.released.contains_key(&w.pid) {
+        if self.game(&exe).is_none() || self.held.values().any(|h| h.pid == w.pid) || self.released.contains_key(&w.pid) {
             return;
         }
-        if fresh && !delay.is_zero() {
-            self.pending.entry(w.pid).or_insert((Instant::now() + delay, exe));
-        } else {
-            self.pending.remove(&w.pid);
-            self.take(w.pid, &exe);
-        }
+        self.take(w.pid, &exe);
     }
 
     /// Takes the biggest window of a process – a launcher's small window of the same program is not the game.
@@ -349,7 +345,7 @@ impl Watcher {
             h.state = GameState::Minimized;
             return;
         }
-        let zone = h.target.zone.rect(win::screen_of(hwnd));
+        let zone = h.target.zone.rect(win::screen_of(hwnd), &h.target.custom);
         h.state = match win::place(hwnd, zone, h.target.borderless) {
             Ok(()) => GameState::Held,
             Err(win::Denied) => GameState::Denied,
@@ -371,7 +367,7 @@ impl Watcher {
             h.state = GameState::Minimized;
             return;
         }
-        let zone = h.target.zone.rect(win::screen_of(hwnd));
+        let zone = h.target.zone.rect(win::screen_of(hwnd), &h.target.custom);
         if win::fits(hwnd, zone, h.target.borderless) {
             h.state = GameState::Held;
             return;
@@ -428,7 +424,7 @@ impl Watcher {
             EVENT_OBJECT_SHOW => {
                 if let Some(w) = win::window(hwnd) {
                     self.list_due.get_or_insert(Instant::now() + LIST_DELAY);
-                    self.seen(&w, true);
+                    self.seen(&w);
                 }
             }
             EVENT_OBJECT_HIDE | EVENT_OBJECT_DESTROY => {
@@ -456,7 +452,7 @@ impl Watcher {
                     }
                     self.check(hwnd);
                 } else if let Some(w) = win::window(hwnd) {
-                    self.seen(&w, true); // in case its showing was missed
+                    self.seen(&w); // in case its showing was missed
                 }
             }
             EVENT_SYSTEM_MINIMIZEEND => {
@@ -495,7 +491,7 @@ impl Watcher {
             self.released.remove(&w.pid);
             return Some((w.exe, zone)); // the new settings put it there
         }
-        let target = Target { zone, borderless: true, on_top: true };
+        let target = Target { zone, custom: Custom::default(), borderless: true, on_top: true, mouse: false };
         match held {
             Some(hwnd) => {
                 let h = self.held.get_mut(&hwnd).expect("just found");
@@ -509,14 +505,9 @@ impl Watcher {
         None
     }
 
-    /// The time-driven part: games whose waiting time is over, the regular look at held games.
+    /// The time-driven part: the regular look at held games, the mouse.
     pub fn tick(&mut self) {
         let now = Instant::now();
-        let due: Vec<(u32, String)> = self.pending.iter().filter(|(_, (t, _))| *t <= now).map(|(pid, (_, exe))| (*pid, exe.clone())).collect();
-        for (pid, exe) in due {
-            self.pending.remove(&pid);
-            self.take(pid, &exe);
-        }
         if !self.held.is_empty() && now.duration_since(self.last_look) >= LOOK {
             self.last_look = now;
             let fg = win::foreground();
@@ -525,15 +516,59 @@ impl Watcher {
                 self.on_top(hwnd, win::is_active(hwnd, fg));
             }
         }
+        self.mouse();
+    }
+
+    /// "Keep the mouse in the window": while the game is the active window the mouse cannot leave the game's window.
+    /// Another window active (Alt+Tab, the Windows key, a program that comes to the front), the game minimised,
+    /// given back or ended: free again (the Windows key too – the user's choice 2026-12-09). Windows lets go of a
+    /// clip at times by itself; it is set again within `CLIP_LOOK`.
+    fn mouse(&mut self) {
+        self.mouse_with(win::foreground());
+    }
+
+    fn mouse_with(&mut self, fg: Hwnd) {
+        self.last_clip = Instant::now();
+        let holds = |hwnd: Hwnd, h: &Held| h.target.mouse && !win::minimized(hwnd);
+        let want = self.held.iter().find(|(w, h)| holds(**w, h) && win::is_active(**w, fg)).map(|(w, _)| *w);
+        match want.and_then(|w| win::client_rect(w).map(|r| (w, r))) {
+            Some((hwnd, r)) => {
+                if win::clip() != Some(r) {
+                    win::set_clip(Some(r));
+                }
+                // A game that lets go of the clip every frame is held by the hook (`win::fence`).
+                if self.clip != Some((hwnd, r)) {
+                    win::fence(Some((r, hwnd)));
+                }
+                if self.clip.is_none_or(|(w, _)| w != hwnd) {
+                    let exe = self.held.get(&hwnd).map_or("", |h| h.exe.as_str());
+                    kit::app::log(&format!("{exe}: the mouse is held in {}×{} at {},{}", r.w, r.h, r.x, r.y));
+                }
+                self.clip = Some((hwnd, r));
+            }
+            None => self.free_mouse(),
+        }
+    }
+
+    /// Lets the mouse go – only if it is still held where this program put it.
+    fn free_mouse(&mut self) {
+        if let Some((_, r)) = self.clip.take() {
+            win::fence(None);
+            if win::clip() == Some(r) {
+                win::set_clip(None);
+            }
+        }
     }
 
     /// How long the loop may sleep until `tick` has something to do (`None`: until Windows reports something).
     pub fn sleep_time(&self) -> Option<Duration> {
         let now = Instant::now();
-        let mut until: Vec<Instant> = self.pending.values().map(|(t, _)| *t).collect();
-        until.extend(self.list_due);
+        let mut until: Vec<Instant> = self.list_due.into_iter().collect();
         if !self.held.is_empty() {
             until.push(self.last_look + LOOK);
+        }
+        if self.clip.is_some() {
+            until.push(self.last_clip + CLIP_LOOK);
         }
         until.into_iter().min().map(|t| t.saturating_duration_since(now))
     }
@@ -556,8 +591,6 @@ impl Watcher {
             let exe = key(&g.exe);
             let state = if let Some(h) = self.held.values().find(|h| h.exe == exe && !h.by_key) {
                 h.state
-            } else if self.pending.values().any(|(_, e)| *e == exe) {
-                GameState::Waiting
             } else if self.released.values().any(|e| *e == exe) {
                 GameState::Released
             } else {
@@ -726,7 +759,7 @@ mod tests {
     }
 
     /// The whole chain with Windows' real events, against a window of another process (this test binary started
-    /// a second time): it appears, the waiting time runs, it is taken; the "game" brings its frame back and loses it
+    /// a second time): it appears and is taken at once; the "game" brings its frame back and loses it
     /// again; another zone moves it at once; Stop gives everything back. The window is fully transparent, lets every
     /// click through and is never activated – nothing to see but a taskbar button for a few seconds. Not part of a
     /// normal `cargo test` (it needs the desktop): `cargo test -- --ignored --test-threads=1`.
@@ -740,7 +773,7 @@ mod tests {
         unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
         let exe = std::env::current_exe().unwrap();
         let name = exe.file_name().unwrap().to_string_lossy().to_string();
-        let settings = Settings { games: vec![Game { name: "Test".into(), exe: name.clone(), zone: Zone::Right, delay: 1, ..Game::default() }], ..Settings::default() };
+        let settings = Settings { games: vec![Game { name: "Test".into(), exe: name.clone(), zone: Zone::Right, ..Game::default() }], ..Settings::default() };
         let taken: Taken = Arc::default();
         let mut w = Watcher::new(settings, taken.clone());
         w.start();
@@ -754,15 +787,11 @@ mod tests {
         };
         let game = name.to_lowercase();
         let state = move |w: &Watcher| w.report().games.get(&game).copied();
-        run(&mut w, Duration::from_secs(10), &|w| state(w) == Some(GameState::Waiting));
-        assert_eq!(state(&w), Some(GameState::Waiting), "the window was seen, the waiting time runs");
-        let seen = Instant::now();
-        run(&mut w, Duration::from_secs(5), &|w| state(w) == Some(GameState::Held));
-        assert_eq!(state(&w), Some(GameState::Held));
-        assert!(seen.elapsed() > Duration::from_millis(700), "after the waiting time");
+        run(&mut w, Duration::from_secs(10), &|w| state(w) == Some(GameState::Held));
+        assert_eq!(state(&w), Some(GameState::Held), "taken as soon as it is seen");
         let (&hwnd, held) = w.held.iter().next().unwrap();
         assert_eq!(held.pid, child.id());
-        let zone = Zone::Right.rect(win::screen_of(hwnd));
+        let zone = Zone::Right.rect(win::screen_of(hwnd), &Custom::default());
         assert!(win::fits(hwnd, zone, true), "borderless in the right zone");
 
         // The game brings its frame back: within the regular look it is gone again.
@@ -781,7 +810,7 @@ mod tests {
         let mut s = w.settings.clone();
         s.games[0].zone = Zone::Left;
         w.settings(s);
-        assert!(win::fits(hwnd, Zone::Left.rect(win::screen_of(hwnd)), true));
+        assert!(win::fits(hwnd, Zone::Left.rect(win::screen_of(hwnd), &Custom::default()), true));
 
         w.stop();
         let style = unsafe { GetWindowLongPtrW(hwnd as _, GWL_STYLE) };
@@ -846,6 +875,35 @@ mod tests {
         assert!(w.report.taken_keys.is_empty() && w.report.taken_sets.is_empty());
     }
 
+    /// The mouse held for the active game and let go for another window – with a hidden window of this test that
+    /// covers the whole screen, so the real mouse is not stopped anywhere.
+    #[test]
+    fn the_mouse_is_held_while_the_game_is_active() {
+        let mut w = Watcher::new(Settings::default(), Taken::default());
+        let (game, other) = (win::tests::hidden_window(), win::tests::hidden_window());
+        w.hold(game, 7, "game.exe", Target { zone: Zone::Full, custom: Custom::default(), borderless: true, on_top: false, mouse: true }, false);
+        let inside = win::client_rect(game).unwrap();
+        assert_eq!(inside, Zone::Full.rect(win::screen_of(game), &Custom::default()));
+        w.mouse_with(game);
+        assert_eq!(w.clip, Some((game, inside)));
+        assert_eq!(win::clip(), Some(inside));
+        assert!(w.sleep_time().is_some_and(|d| d <= CLIP_LOOK), "looked at again soon");
+        w.mouse_with(other);
+        assert_eq!(w.clip, None, "another window active: free");
+        // Switched off for the game: not held.
+        w.held.get_mut(&game).unwrap().target.mouse = false;
+        w.mouse_with(game);
+        assert_eq!(w.clip, None);
+        w.held.get_mut(&game).unwrap().target.mouse = true;
+        w.mouse_with(game);
+        w.stop();
+        assert_eq!(w.clip, None, "Stop lets it go");
+        unsafe {
+            DestroyWindow(game as _);
+            DestroyWindow(other as _);
+        }
+    }
+
     /// The watcher with a real (hidden) window of this test process: a key on a window without entry, then the
     /// window given back – and on `stop` nothing stays taken.
     #[test]
@@ -858,15 +916,14 @@ mod tests {
         assert_eq!(r.games.get("off.exe"), Some(&GameState::NotRunning));
 
         let hwnd = win::tests::hidden_window();
-        w.hold(hwnd, 7, "game.exe", Target { zone: Zone::Center, borderless: true, on_top: false }, false);
+        w.hold(hwnd, 7, "game.exe", Target { zone: Zone::Center, custom: Custom::default(), borderless: true, on_top: false, mouse: false }, false);
         assert!(taken.lock().unwrap().contains_key(&hwnd));
         assert_eq!(w.report().games.get("game.exe"), Some(&GameState::Held));
-        w.pending.insert(8, (Instant::now(), "game.exe".into()));
-        assert!(w.sleep_time().is_some_and(|d| d.is_zero()));
+        assert!(w.sleep_time().is_some_and(|d| d <= LOOK), "a held game is looked at regularly");
 
         // Removing the entry gives the window back.
         w.settings(Settings::default());
-        assert!(taken.lock().unwrap().is_empty() && w.held.is_empty() && w.pending.is_empty());
+        assert!(taken.lock().unwrap().is_empty() && w.held.is_empty());
 
         // Release, then the zone chosen anew: wanted back.
         let game = Game { exe: "Game.exe".into(), ..Game::default() };
@@ -876,7 +933,7 @@ mod tests {
         w.settings(Settings { games: vec![Game { zone: Zone::Left, ..game }], ..Settings::default() });
         assert!(w.released.is_empty());
 
-        w.hold(hwnd, 7, "game.exe", Target { zone: Zone::Left, borderless: true, on_top: false }, false);
+        w.hold(hwnd, 7, "game.exe", Target { zone: Zone::Left, custom: Custom::default(), borderless: true, on_top: false, mouse: false }, false);
         w.stop();
         assert!(taken.lock().unwrap().is_empty() && w.held.is_empty());
         let style = unsafe { GetWindowLongPtrW(hwnd as _, GWL_STYLE) } as u32;

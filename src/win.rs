@@ -189,6 +189,15 @@ pub fn main_screen() -> Rect {
     monitor_rect(unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) })
 }
 
+/// The height of the taskbar at the bottom of the main screen (0 if it is elsewhere or hides itself) – for the
+/// picture of the screen on the page.
+pub fn main_taskbar() -> i32 {
+    let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
+    info.cbSize = size_of::<MONITORINFO>() as u32;
+    unsafe { GetMonitorInfoW(MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY), &mut info) };
+    (info.rcMonitor.bottom - info.rcWork.bottom).max(0)
+}
+
 /// How a window was before it was taken – to give it back exactly so.
 #[derive(Clone, Copy)]
 pub struct Original {
@@ -272,6 +281,101 @@ pub fn fits(hwnd: Hwnd, zone: Rect, borderless: bool) -> bool {
 pub fn set_topmost(hwnd: Hwnd, on: bool) {
     let after = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
     unsafe { SetWindowPos(h(hwnd), after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+}
+
+/// The inside of a window (without frame and title bar), in screen pixels – where the mouse is kept.
+pub fn client_rect(hwnd: Hwnd) -> Option<Rect> {
+    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+    let mut r: RECT = unsafe { std::mem::zeroed() };
+    let mut corner = POINT { x: 0, y: 0 };
+    let ok = unsafe { GetClientRect(h(hwnd), &mut r) != 0 && ClientToScreen(h(hwnd), &mut corner) != 0 };
+    (ok && r.right > 0 && r.bottom > 0).then(|| Rect::new(corner.x, corner.y, r.right, r.bottom))
+}
+
+/// Where the mouse may go right now – the whole desktop if nobody holds it.
+pub fn clip() -> Option<Rect> {
+    let mut r: RECT = unsafe { std::mem::zeroed() };
+    (unsafe { GetClipCursor(&mut r) } != 0).then(|| Rect::new(r.left, r.top, r.right - r.left, r.bottom - r.top))
+}
+
+/// Keeps the mouse inside `rect` – `None` lets it go everywhere again.
+pub fn set_clip(rect: Option<Rect>) {
+    match rect {
+        Some(r) => {
+            let r = RECT { left: r.x, top: r.y, right: r.x + r.w, bottom: r.y + r.h };
+            unsafe { ClipCursor(&r) };
+        }
+        None => unsafe {
+            ClipCursor(std::ptr::null());
+        },
+    }
+}
+
+/// The fence of `fence`: the rect and the window it belongs to.
+static FENCE: std::sync::Mutex<Option<(Rect, Hwnd)>> = std::sync::Mutex::new(None);
+/// The thread of the mouse hook while there is one.
+static FENCE_THREAD: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
+
+/// Keeps the mouse inside `rect` of `held` with a low-level mouse hook, besides `set_clip` – for games that let go of
+/// every clip at once: They Are Billions calls `ClipCursor` with the whole desktop every frame (measured 2026-12-09:
+/// 1371 changes in 15 s); the mouse slipped out between two frames and was pulled back, a jitter. With the hook a
+/// move that would leave the rect never happens: it is swallowed, and the mouse is put on the edge instead – so it
+/// still slides along it. While another window is active (Alt+Tab, the Windows key) the hook lets everything
+/// through at once, without waiting for the watcher. `None` takes the hook away. It runs on a thread of its own that
+/// only waits for Windows: a busy watcher must never slow down the mouse of the whole PC.
+pub fn fence(rect: Option<(Rect, Hwnd)>) {
+    *FENCE.lock().unwrap_or_else(|e| e.into_inner()) = rect;
+    let mut thread = FENCE_THREAD.lock().unwrap_or_else(|e| e.into_inner());
+    match (rect.is_some(), *thread) {
+        (true, None) => {
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let mut msg: MSG = unsafe { std::mem::zeroed() };
+                // The queue exists from the first look into it – before `fence(None)` posts its WM_QUIT.
+                unsafe { PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, 0) };
+                let module = unsafe { windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null()) };
+                let hook = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(on_mouse), module, 0) };
+                if hook.is_null() {
+                    kit::app::log("the mouse hook could not be set – only the clip holds the mouse");
+                    let _ = tx.send(None);
+                    return;
+                }
+                let _ = tx.send(Some(unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() }));
+                while unsafe { GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) } > 0 {}
+                unsafe { UnhookWindowsHookEx(hook) };
+            });
+            *thread = rx.recv().ok().flatten();
+        }
+        (false, Some(tid)) => {
+            unsafe { PostThreadMessageW(tid, WM_QUIT, 0, 0) };
+            *thread = None;
+        }
+        _ => {}
+    }
+}
+
+/// Every mouse event of the PC, before it happens: a move out of the fence becomes a move to its edge.
+unsafe extern "system" fn on_mouse(code: i32, wparam: usize, lparam: isize) -> isize {
+    if code == HC_ACTION as i32 && wparam as u32 == WM_MOUSEMOVE {
+        let fence = *FENCE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((r, held)) = fence {
+            let pt = unsafe { (*(lparam as *const MSLLHOOKSTRUCT)).pt };
+            if let Some((x, y)) = to_edge(pt.x, pt.y, r)
+                && is_active(held, unsafe { GetForegroundWindow() } as Hwnd)
+            {
+                unsafe { SetCursorPos(x, y) };
+                return 1;
+            }
+        }
+    }
+    unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
+}
+
+/// A point outside `r` moved onto its edge – `None` if it is inside (the right and bottom edge are not part of `r`,
+/// as with `ClipCursor`).
+fn to_edge(x: i32, y: i32, r: Rect) -> Option<(i32, i32)> {
+    let to = (x.clamp(r.x, r.x + r.w - 1), y.clamp(r.y, r.y + r.h - 1));
+    (to != (x, y)).then_some(to)
 }
 
 /// Frame, styles, position and size as they were before the window was taken. A minimised window stays
@@ -361,6 +465,31 @@ pub mod tests {
             DestroyWindow(h(held));
             DestroyWindow(h(other));
         }
+    }
+
+    /// The fence puts a point that would leave it on its edge – right and bottom edge not included, as `ClipCursor`.
+    #[test]
+    fn a_move_out_of_the_fence_ends_on_its_edge() {
+        let r = Rect::new(0, 0, 2560, 1440);
+        assert_eq!(to_edge(1200, 700, r), None, "inside: let through");
+        assert_eq!(to_edge(2559, 1439, r), None, "the last pixel is inside");
+        assert_eq!(to_edge(2560, 700, r), Some((2559, 700)), "one past the right edge");
+        assert_eq!(to_edge(3154, 1005, r), Some((2559, 1005)), "far out on the next screen half");
+        assert_eq!(to_edge(-5, 1500, r), Some((0, 1439)), "out at a corner: slides into the corner");
+    }
+
+    /// Holding the mouse and letting it go – inside the whole desktop, so the real mouse is not stopped anywhere.
+    #[test]
+    fn hold_the_mouse_and_let_go() {
+        let all = clip().unwrap();
+        set_clip(Some(all));
+        assert_eq!(clip(), Some(all));
+        set_clip(None);
+        assert_eq!(clip(), Some(all), "free: the whole desktop");
+        let hwnd = hidden_window();
+        let inside = client_rect(hwnd).unwrap();
+        assert!(inside.w < 800 && inside.h < 600, "without the frame: {inside:?}");
+        unsafe { DestroyWindow(h(hwnd)) };
     }
 
     #[test]

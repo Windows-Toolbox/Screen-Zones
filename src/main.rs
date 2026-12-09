@@ -20,13 +20,13 @@ mod win;
 mod zones;
 
 use kit::app::{self, Program};
-use kit::page::{Builder, Button, Item};
-use kit::proto::{Health, MenuEntry, Status, Tray};
+use kit::page::{Area, Builder, Item, Look, Picture, Screen, Tile};
+use kit::proto::{Health, Status, Tray};
 use kit::{process, t};
 use serde::{Deserialize, Serialize};
 
 use watcher::{GameState, Report, Taken};
-use zones::{Rect, Zone};
+use zones::{Anchor, Custom, Rect, Zone};
 
 /// One game (or program) and where it belongs. A new setting = one field here + one line in `page`.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -37,16 +37,16 @@ pub struct Game {
     /// not matter.
     pub exe: String,
     pub zone: Zone,
+    /// The entry's own zone, used while `zone` is `Custom`.
+    pub custom: Custom,
     /// Off = the entry stays, but the game is left alone.
     pub enabled: bool,
     pub borderless: bool,
     /// Above the taskbar while it is the active window.
     pub on_top: bool,
-    /// Seconds between the window's appearing and putting it into its zone. 0 by default: a game that rebuilds its
-    /// window right after starting gets it fixed again at once anyway (the Rayman script waited 3 s).
-    pub delay: u32,
-    /// What "Play" opens: `uplay://launch/410/0`, `steam://rungameid/…`, or the path of an exe. Empty = no Play.
-    pub launch: String,
+    /// The mouse cannot leave the window while the game is active – also with the Start menu open over it.
+    /// Off by default (optional, Toolbox DESIGN.md 2.7): most games hold the mouse themselves.
+    pub mouse: bool,
     /// When its window was last found running (seconds since 1970; 0 = never) – for the sort "Last played".
     pub last: u64,
 }
@@ -55,7 +55,7 @@ impl Default for Game {
     /// What an entry is when it is added – the program's purpose, so these are on (not "optional", Toolbox
     /// DESIGN.md 2.7).
     fn default() -> Self {
-        Game { name: String::new(), exe: String::new(), zone: Zone::Center, enabled: true, borderless: true, on_top: true, delay: 0, launch: String::new(), last: 0 }
+        Game { name: String::new(), exe: String::new(), zone: Zone::Center, custom: Custom::default(), enabled: true, borderless: true, on_top: true, mouse: false, last: 0 }
     }
 }
 
@@ -121,13 +121,15 @@ pub struct Zones {
     windows: Vec<win::Window>,
     orders: Vec<Order>,
     taken: Taken,
-    /// The main screen – for the sizes the page names.
+    /// The main screen – for the sizes the page names and its picture …
     screen: Rect,
+    /// … and the height of the taskbar on it.
+    taskbar: i32,
 }
 
 impl Zones {
     fn new() -> Zones {
-        Zones { settings: Settings::default(), running: false, report: Report::default(), windows: vec![], orders: vec![], taken: Taken::default(), screen: win::main_screen() }
+        Zones { settings: Settings::default(), running: false, report: Report::default(), windows: vec![], orders: vec![], taken: Taken::default(), screen: win::main_screen(), taskbar: win::main_taskbar() }
     }
 
     fn state(&self, game: &Game) -> GameState {
@@ -139,16 +141,57 @@ fn zone_name(zone: Zone) -> String {
     t!(&format!("zone.{}", zone.key()))
 }
 
+impl Game {
+    /// Where its zone lies on a screen.
+    pub fn rect(&self, screen: Rect) -> Rect {
+        self.zone.rect(screen, &self.custom)
+    }
+
+    /// Its zone's name – an own zone with its ratio and anchor ("Own: 4:3 middle").
+    fn zone_name(&self) -> String {
+        match (self.zone, self.custom.parse()) {
+            (Zone::Custom, Some(_)) => t!("zone.custom.named", ratio = self.custom.ratio.trim(), at = t!(&format!("anchor.{}", self.custom.at.key()))),
+            (Zone::Custom, None) => t!("zone.custom.bad"),
+            (z, _) => zone_name(z),
+        }
+    }
+}
+
+/// An entry's name – its file name while it has none.
+fn title(g: &Game) -> String {
+    if g.name.trim().is_empty() { g.exe.clone() } else { g.name.clone() }
+}
+
+/// Seconds since 1970 – `last` counts in them.
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// "2 days ago": how long ago `last` was, at `now` (both seconds since 1970; `last` 0 = never).
+fn ago(last: u64, now: u64) -> String {
+    if last == 0 {
+        return t!("ago.never");
+    }
+    match now.saturating_sub(last) {
+        0..60 => t!("ago.now"),
+        d @ 60..3600 => t!("ago.minutes", n = d / 60),
+        d @ 3600..86_400 => t!("ago.hours", n = d / 3600),
+        86_400..172_800 => t!("ago.yesterday"),
+        d => t!("ago.days", n = (d + 43_200) / 86_400),
+    }
+}
+
 /// The list's groups, in their order – "Active first" sorts by it.
 const GROUPS: [(&str, bool); 4] = [("active", true), ("problem", true), ("idle", false), ("off", false)];
 
-/// The list's key – the Toolbox remembers view, filter and sort under it.
+/// The list's key – the Toolbox remembers view, filter and sort under it; the screen picture shows the place of
+/// its chosen entry.
 const LIST: &str = "screen_zones.games";
 
 impl Zones {
     /// The group, the dot and its text of an entry.
     fn row_state(&self, g: &Game) -> (&'static str, Health, String) {
-        let size = g.zone.rect(self.screen);
+        let size = g.rect(self.screen);
         if !g.enabled {
             return ("off", Health::Unknown, t!("game.off"));
         }
@@ -157,13 +200,96 @@ impl Zones {
         }
         match self.state(g) {
             GameState::NotRunning => ("idle", Health::Unknown, t!("game.not_running")),
-            GameState::Waiting => ("active", Health::Ok, t!("game.waiting")),
-            GameState::Held => ("active", Health::Ok, t!("game.held", zone = zone_name(g.zone), w = size.w, h = size.h)),
+            GameState::Held => ("active", Health::Ok, t!("game.held", zone = g.zone_name(), w = size.w, h = size.h)),
             GameState::Minimized => ("active", Health::Ok, t!("game.minimized")),
             GameState::Released => ("active", Health::Warn, t!("game.released")),
             GameState::Refused => ("problem", Health::Warn, t!("game.refused", w = size.w, h = size.h)),
             GameState::Denied => ("problem", Health::Bad, t!("game.denied")),
         }
+    }
+
+    /// Its window is there right now (held, minimised, given back …).
+    fn runs(&self, g: &Game) -> bool {
+        self.running && g.enabled && self.state(g) != GameState::NotRunning
+    }
+
+    /// Where `zone` lies on the main screen, as a small picture.
+    fn picture(&self, r: Rect) -> Picture {
+        let s = self.screen;
+        Picture { frame: [s.w, s.h], rect: [r.x - s.x, r.y - s.y, r.w, r.h] }
+    }
+
+    /// The four tiles at the top: what is held, the entries, the last game played, the keys.
+    fn tiles(&self, s: &Settings, now: u64) -> Vec<Tile> {
+        let held: Vec<&Game> = s.games.iter().filter(|g| self.running && g.enabled && self.state(g) == GameState::Held).collect();
+        let held_tile = match held.first() {
+            Some(g) => {
+                let r = g.rect(self.screen);
+                let text = t!(if g.on_top { "tile.held.on_top" } else { "tile.held.text" }, zone = g.zone_name(), w = r.w, h = r.h);
+                Tile { value: held.iter().map(|g| title(g)).collect::<Vec<_>>().join(", "), text, ..Tile::default() }
+            }
+            None => Tile { value: "–".into(), text: t!(if self.running { "tile.held.none" } else { "tile.held.stopped" }), ..Tile::default() },
+        };
+        let on = s.games.iter().filter(|g| g.enabled).count();
+        let mouse = s.games.iter().filter(|g| g.enabled && g.mouse).count();
+        let last = s.games.iter().filter(|g| g.last > 0 && !self.runs(g)).max_by_key(|g| g.last);
+        let (keys, keys_text) = if !s.hotkeys {
+            (t!("tile.keys.off"), t!("tile.keys.switch_on"))
+        } else if !self.report.taken_keys.is_empty() {
+            (s.keys.name(), t!("tile.keys.taken", keys = self.report.taken_keys.join(" ")))
+        } else {
+            (s.keys.name(), t!("tile.keys.text"))
+        };
+        vec![
+            Tile { caption: t!("tile.held"), hint: t!("tile.held.hint"), ..held_tile },
+            Tile { caption: t!("tile.entries"), value: s.games.len().to_string(), text: t!("tile.entries.text", on = on, mouse = mouse), hint: t!("tile.entries.hint") },
+            Tile {
+                caption: t!("tile.last"),
+                value: last.map_or_else(|| "–".to_string(), |g| title(g)),
+                text: last.map_or_else(|| t!("tile.last.none"), |g| ago(g.last, now)),
+                hint: t!("tile.last.hint"),
+            },
+            Tile { caption: t!("tile.keys"), value: keys, text: keys_text, hint: t!("tile.keys.hint") },
+        ]
+    }
+
+    /// The main screen to scale: the places the entries use (two zones can be the same place – a wide screen's
+    /// left half is its left 16:9), what is held right now, and – dashed – the place of the entry chosen in the list.
+    fn screen_block(&self, s: &Settings) -> Screen {
+        let sc = self.screen;
+        let at = |r: Rect| [r.x - sc.x, r.y - sc.y, r.w, r.h];
+        let mut places: Vec<(Rect, Vec<(usize, String)>)> = vec![];
+        for g in s.games.iter().filter(|g| g.enabled) {
+            let (r, z) = ((g.rect(sc)), (Zone::ALL.iter().position(|z| *z == g.zone).unwrap_or(0), g.zone_name()));
+            match places.iter_mut().find(|(p, _)| *p == r) {
+                Some((_, zones)) => zones.push(z),
+                None => places.push((r, vec![z])),
+            }
+        }
+        // The big places first, so that the smaller ones over them stay visible.
+        places.sort_by_key(|(r, _)| std::cmp::Reverse(r.w as i64 * r.h as i64));
+        let mut areas: Vec<Area> = places
+            .iter()
+            .map(|(r, zones)| {
+                // Named after the zone most entries there chose; on a tie the one first on the zone buttons.
+                let mut names = zones.clone();
+                names.sort();
+                names.dedup();
+                let zone = names.iter().rev().max_by_key(|n| zones.iter().filter(|x| x == n).count()).map(|n| n.1.clone()).unwrap_or_default();
+                let label = if zones.len() == 1 { t!("screen.zone.one", zone = zone) } else { t!("screen.zone.many", zone = zone, n = zones.len()) };
+                Area { rect: at(*r), label, look: Look::Plain, ..Area::default() }
+            })
+            .collect();
+        for g in s.games.iter().filter(|g| self.running && g.enabled && self.state(g) == GameState::Held) {
+            let r = g.rect(sc);
+            let text = t!(if g.on_top { "screen.held.on_top" } else { "screen.held" }, w = r.w, h = r.h);
+            areas.push(Area { rect: at(r), label: title(g), text, look: Look::Active, ..Area::default() });
+        }
+        for g in &s.games {
+            let label = t!("screen.chosen", game = title(g), zone = g.zone_name());
+            areas.push(Area { rect: at(g.rect(sc)), label, look: Look::Chosen, item: g.exe.to_lowercase(), ..Area::default() });
+        }
+        Screen { caption: t!("screen.caption", w = sc.w, h = sc.h), size: [sc.w, sc.h], taskbar: self.taskbar, areas, list: LIST.into(), hint: t!("screen.hint") }
     }
 }
 
@@ -176,7 +302,19 @@ impl Program for Zones {
         if !self.running {
             p.section(t!("page.status"), |p| p.text(t!("page.stopped")));
         }
-        let zones: Vec<(Zone, String)> = Zone::ALL.iter().map(|z| (*z, zone_name(*z))).collect();
+        let now = now();
+        p.tiles(self.tiles(s, now));
+        p.screen(self.screen_block(s));
+        let zones = |g: &Game| -> Vec<(Zone, String, String, Picture)> {
+            Zone::ALL
+                .iter()
+                .map(|z| {
+                    let r = z.rect(self.screen, &g.custom);
+                    (*z, zone_name(*z), format!("{}×{}", r.w, r.h), self.picture(r))
+                })
+                .collect()
+        };
+        let anchors: Vec<(Anchor, String)> = Anchor::ALL.iter().map(|a| (*a, t!(&format!("anchor.{}", a.key())))).collect();
         p.list(LIST, |l| {
             for (id, open) in GROUPS {
                 l.group(id, t!(&format!("group.{id}")), open);
@@ -198,30 +336,40 @@ impl Program for Zones {
             });
             for (i, g) in s.games.iter().enumerate() {
                 let k = |field: &str| format!("games.{i}.{field}");
-                let size = g.zone.rect(self.screen);
+                let size = g.rect(self.screen);
                 let (group, state, text) = self.row_state(g);
                 let item = Item {
                     id: g.exe.to_lowercase(),
-                    title: if g.name.trim().is_empty() { g.exe.clone() } else { g.name.clone() },
+                    title: title(g),
                     subtitle: g.exe.clone(),
                     state,
                     text: text.clone(),
                     group: group.into(),
-                    tags: vec![zone_name(g.zone)],
-                    button: (!g.launch.trim().is_empty()).then(|| Button { label: t!("game.play"), action: format!("play:{}", g.exe) }),
+                    tags: vec![g.zone_name()],
+                    picture: Some(self.picture(size)),
+                    note: if self.runs(g) { t!("game.running_note") } else { ago(g.last, now) },
                     // Most recent first; never played last.
                     order: if g.last > 0 { [("last".to_string(), -(g.last as f64))].into() } else { Default::default() },
                     ..Item::default()
                 };
-                l.item(item, |p| {
+                l.item_renamed(item, &k("name"), t!("game.rename_hint", exe = g.exe), |p| {
                     if g.enabled && self.running {
                         p.status(text, if state == Health::Unknown { Health::Ok } else { state });
                     }
-                    p.choice(t!("game.zone"), &k("zone"), &zones);
-                    p.buttons(|b| {
-                        if !g.launch.trim().is_empty() {
-                            b.button(t!("game.play"), &format!("play:{}", g.exe));
+                    p.choice_pictures(t!("game.zone"), &k("zone"), &zones(g));
+                    if g.zone == Zone::Custom {
+                        p.entry(t!("game.custom.ratio"), &k("custom.ratio"));
+                        if g.custom.parse().is_none() {
+                            p.status(t!("game.custom.bad"), Health::Warn);
                         }
+                        p.choice(t!("game.custom.at"), &k("custom.at"), &anchors);
+                    }
+                    p.text(t!("game.set_in_game", w = size.w, h = size.h));
+                    p.switch(t!("game.enabled"), &k("enabled"));
+                    p.switch(t!("game.borderless"), &k("borderless"));
+                    p.switch(t!("game.on_top"), &k("on_top"));
+                    p.switch(t!("game.mouse"), &k("mouse"));
+                    p.buttons(|b| {
                         if self.running && self.state(g) == GameState::Released {
                             b.button(t!("game.retake"), &format!("retake:{}", g.exe));
                         } else if self.running && g.enabled && self.state(g) != GameState::NotRunning {
@@ -229,14 +377,6 @@ impl Program for Zones {
                         }
                         b.button(t!("game.remove"), &format!("remove:{}", g.exe));
                     });
-                    p.text(t!("game.set_in_game", w = size.w, h = size.h));
-                    p.switch(t!("game.enabled"), &k("enabled"));
-                    p.switch(t!("game.borderless"), &k("borderless"));
-                    p.switch(t!("game.on_top"), &k("on_top"));
-                    p.slider(t!("game.delay"), &k("delay"), 0.0, 15.0, 1.0, "s");
-                    p.entry(t!("game.name"), &k("name"));
-                    p.entry(t!("game.launch"), &k("launch"));
-                    p.text(t!("game.recognised", exe = g.exe));
                 });
             }
         });
@@ -261,7 +401,7 @@ impl Program for Zones {
         });
         p.section_closed(t!("page.guide"), |p| {
             let s = self.screen;
-            let (c, w) = (Zone::Center.rect(s), Zone::Wide.rect(s));
+            let (c, w) = (Zone::Center.rect(s, &Custom::default()), Zone::Wide.rect(s, &Custom::default()));
             p.text(t!("page.guide.text", sw = s.w, sh = s.h, w169 = c.w, h169 = c.h, w219 = w.w, h219 = w.h));
         });
         p.section_closed(t!("page.advanced"), |p| {
@@ -277,11 +417,9 @@ impl Program for Zones {
         }
         let games = &self.settings.games;
         let with = |state: GameState| -> Vec<&str> { games.iter().filter(|g| g.enabled && self.state(g) == state).map(|g| g.name.as_str()).collect() };
-        let (held, waiting) = ([with(GameState::Held), with(GameState::Minimized), with(GameState::Refused), with(GameState::Denied)].concat(), with(GameState::Waiting));
+        let held = [with(GameState::Held), with(GameState::Minimized), with(GameState::Refused), with(GameState::Denied)].concat();
         let text = if !held.is_empty() {
             t!("status.held", games = held.join(", "))
-        } else if !waiting.is_empty() {
-            t!("status.waiting", games = waiting.join(", "))
         } else if games.is_empty() {
             t!("status.no_games")
         } else {
@@ -298,8 +436,7 @@ impl Program for Zones {
     }
 
     fn tray(&self) -> Tray {
-        let menu = self.settings.games.iter().filter(|g| !g.launch.trim().is_empty()).map(|g| MenuEntry { label: t!("menu.play", game = g.name), action: format!("play:{}", g.exe) }).collect();
-        Tray { line: self.status(self.running).text, menu, live: vec![] }
+        Tray { line: self.status(self.running).text, menu: vec![], live: vec![] }
     }
 
     fn applied(&mut self, s: &Settings) {
@@ -325,15 +462,6 @@ impl Program for Zones {
                 if let Some(i) = game {
                     let g = s.games.remove(i);
                     return Some(t!("toast.removed", game = g.name));
-                }
-            }
-            "play" => {
-                let g = game.map(|i| &s.games[i])?;
-                if g.launch.trim().is_empty() || !process::open(g.launch.trim()) {
-                    return Some(t!("toast.play_failed", launch = g.launch.trim()));
-                }
-                if !self.running {
-                    return Some(t!("toast.play_not_running"));
                 }
             }
             "release" => self.orders.push(Order::Release(exe.to_string())),
@@ -386,7 +514,7 @@ mod tests {
     }
 
     fn rayman() -> Game {
-        Game { name: "Rayman Legends".into(), exe: "Rayman Legends.exe".into(), launch: "uplay://launch/410/0".into(), ..Game::default() }
+        Game { name: "Rayman Legends".into(), exe: "Rayman Legends.exe".into(), ..Game::default() }
     }
 
     fn page(z: &Zones, s: &Settings) -> String {
@@ -421,7 +549,7 @@ mod tests {
         let mut z = zones(false);
         let s = Settings { games: vec![rayman()], ..Settings::default() };
         let text = page(&z, &s);
-        assert!(text.contains("Stopped") && text.contains("2560×1440") && text.contains("play:Rayman Legends.exe"));
+        assert!(text.contains("Stopped") && text.contains("2560×1440") && !text.contains("play:"));
         assert!(text.contains(r#""type":"list","key":"screen_zones.games""#) && text.contains(r#""id":"rayman legends.exe""#));
         assert!(text.contains(r#""group":"idle""#) && text.contains(r#""tags":["16:9 middle"]"#));
         assert!(!text.contains("release:"), "nothing to give back while stopped");
@@ -485,12 +613,11 @@ mod tests {
         z.action("keep", &mut s);
         assert_eq!((s.games[1].exe.as_str(), s.games[1].zone), ("Moved.exe", Zone::Left));
         assert_eq!(z.action("keep", &mut s), None, "only once");
-        // Play only for an entry with a target.
-        assert_eq!(z.action("play:Other.exe", &mut s).map(|t| t.contains("could not be opened")), Some(true));
-        // The tray offers Play for the games that have one.
+        // No Play any more: neither on the page nor in the tray.
+        assert_eq!(z.action("play:Other.exe", &mut s), None);
         s.games.push(rayman());
         z.applied(&s);
-        assert_eq!(z.tray().menu, vec![MenuEntry { label: "Play Rayman Legends".into(), action: "play:Rayman Legends.exe".into() }]);
+        assert!(z.tray().menu.is_empty());
     }
 
     #[test]
@@ -498,11 +625,59 @@ mod tests {
         let s = Settings { games: vec![rayman(), Game::default()], ..Settings::default() };
         let s = kit::page::apply_set(&s, "games.0.zone", serde_json::json!("left")).unwrap();
         assert_eq!((s.games[0].zone, s.games[1].zone), (Zone::Left, Zone::Center));
-        let s = kit::page::apply_set(&s, "games.1.delay", serde_json::json!(5.0)).unwrap();
-        assert_eq!(s.games[1].delay, 5);
+        let s = kit::page::apply_set(&s, "games.1.name", serde_json::json!("Renamed")).unwrap();
+        assert_eq!(s.games[1].name, "Renamed");
         assert!(kit::page::apply_set(&s, "games.0.zone", serde_json::json!("middle")).is_err());
         // An old file with fields missing keeps the defaults.
         let s: Settings = serde_json::from_str(r#"{"games":[{"exe":"a.exe"}]}"#).unwrap();
         assert_eq!(s.games[0], Game { exe: "a.exe".into(), ..Game::default() });
+        // An entry from before 1.1 with a waiting time and Play: both are dropped, the rest stays.
+        let s: Settings = serde_json::from_str(r#"{"games":[{"exe":"a.exe","delay":3,"launch":"uplay://launch/410/0","zone":"left"}]}"#).unwrap();
+        assert_eq!(s.games[0], Game { exe: "a.exe".into(), zone: Zone::Left, ..Game::default() });
+    }
+
+    #[test]
+    fn how_long_ago() {
+        zones(false);
+        let now = 1_795_785_795;
+        assert_eq!(ago(0, now), "never");
+        assert_eq!(ago(now - 20, now), "just now");
+        assert_eq!(ago(now - 600, now), "10 min ago");
+        assert_eq!(ago(now - 16_349, now), "4 h ago");
+        assert_eq!(ago(now - 100_000, now), "yesterday");
+        assert_eq!(ago(now - 779_122, now), "9 days ago");
+        assert_eq!(ago(now + 50, now), "just now", "a clock that went back");
+    }
+
+    /// The dashboard: tiles, the screen with its places, a picture per entry and per zone, the name to change.
+    #[test]
+    fn the_page_shows_the_screen() {
+        let mut z = zones(true);
+        let citrix = Game { name: "Citrix".into(), exe: "Citrix.exe".into(), zone: Zone::RightHalf, last: 100, ..Game::default() };
+        let ac = Game { name: "AC".into(), exe: "AC.exe".into(), zone: Zone::LeftHalf, mouse: true, last: 50, ..Game::default() };
+        let other = Game { name: "Other".into(), exe: "Other.exe".into(), zone: Zone::Left, ..Game::default() };
+        let s = Settings { games: vec![citrix, ac, other], hotkeys: true, keys: KeySet::CtrlAlt };
+        z.applied(&s);
+        z.report.games.insert("citrix.exe".into(), GameState::Held);
+        let tiles = z.tiles(&s, 1000);
+        assert_eq!((tiles[0].value.as_str(), tiles[0].text.as_str()), ("Citrix", "Right half · 2560×1440 · in front of the taskbar"));
+        assert_eq!((tiles[1].value.as_str(), tiles[1].text.as_str()), ("3", "3 switched on · 1 keep the mouse"));
+        assert_eq!(tiles[2].value, "AC", "the running one does not count as last played");
+        assert_eq!((tiles[3].value.as_str(), tiles[3].text.as_str()), ("Ctrl+Alt", "← ↓ → zone · ↑ frame back"));
+
+        let screen = z.screen_block(&s);
+        let plain: Vec<&str> = screen.areas.iter().filter(|a| a.look == Look::Plain).map(|a| a.label.as_str()).collect();
+        assert_eq!(plain, ["Right half · 1 entry", "Left half · 2 entries"], "left half and 16:9 left are one place on 32:9");
+        let active: Vec<&Area> = screen.areas.iter().filter(|a| a.look == Look::Active).collect();
+        assert_eq!((active.len(), active[0].rect), (1, [2560, 0, 2560, 1440]));
+        assert!(screen.areas.iter().any(|a| a.look == Look::Chosen && a.item == "ac.exe" && a.label == "AC → Left half"));
+        assert_eq!(screen.list, LIST);
+
+        let text = page(&z, &s);
+        assert!(text.contains(r#""picture":{"frame":[5120,1440],"rect":[0,0,2560,1440]}"#), "an entry's picture");
+        assert!(text.contains(r#""rename":{"key":"games.1.name","hint":"Name in the list – the game is still recognised by AC.exe"}"#));
+        assert!(text.contains(r#""note":"running""#), "the held one says so at the end of its row");
+        assert!(text.contains(r#""label":"21:9 middle","picture":{"frame":[5120,1440],"rect":[880,0,3360,1440]},"text":"3360×1440""#), "a zone button");
+        assert!(!text.contains("delay") && !text.contains("launch"));
     }
 }

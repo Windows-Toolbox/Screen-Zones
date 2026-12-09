@@ -19,25 +19,33 @@ So I figured I could just do it properly myself.
 Add the folder in the Toolbox (**Add program…**), press **Start**, and switch on **Start with Windows** if it should
 always run. Everything else is on the program's page there:
 
+- **At the top**: four tiles – what is held right now (and where), how many entries, the game played last ("2 days
+  ago"), the keys – and **your main screen to scale**: the places your entries use, the game held right now framed
+  in blue, the taskbar, and dashed the place of the entry under the mouse or chosen in the list. The picture only
+  shows; the zone is chosen with the zone buttons.
 - **The list of games**: built for many entries. One row per game; a click opens its settings under it. Two
   switches above it combine: **Groups** (Running / Needs attention / All others / Switched off, each folding) and
   **Detail** (the games on the left, the chosen one's settings on the right). A filter field (Ctrl+F) searches
   name, program and zone; chips narrow it to one group; the sort is "Active first" (running and troubled games on
   top), "Last played" or A–Z. Rows do not jump while the mouse is over the list. Keys, Good to know and Advanced
-  start folded. Needs a Toolbox from 2026-11-18 on – an older one shows "needs a newer Toolbox" for the list.
+  start folded. Each row shows a small picture of its zone and when the game last ran. Needs a Toolbox from
+2026-11-18 on – an older one shows "needs a newer Toolbox" for the list; the tiles, the screen picture and the zone
+pictures need one from 2026-11-27 on (before that: "needs a newer Toolbox" for the first two, plain zone buttons).
 - **Add a game** (the button above the list): start the game in windowed mode, then click it – the list shows every
   open program that has no entry yet.
-- **Per game**: the zone (16:9 left / middle / right, 21:9 middle, left or right half, whole screen) – changing it
-  moves a running game at once; **Play** (opens `uplay://…`, `steam://rungameid/…` or an exe); **Give the frame
-  back**; switches for the frame and for staying in front of the taskbar; the waiting time after the window appears;
-  the size to set in the game.
+- **Per game**: the zone, as picture buttons with their size (whole screen, left or right half, 16:9 left / middle
+  / right, 21:9 middle) – changing it moves a running game at once; the size to set in the game; switches for the
+  frame, for staying in front of the taskbar and for **keeping the mouse in the window** (off until switched on –
+  for games that do not hold the mouse themselves outside of exclusive fullscreen, such as Assassin's Creed);
+  **Give the frame back**; **Remove**. The name: with Detail click the name itself and type; without Detail
+  **Rename** in the open entry. The game is still recognised by its program file.
 - **Keys** (off until switched on): the arrows ← / ↓ / → put the active window into 16:9 left / middle / right,
   ↑ gives its frame back – together with Win+Ctrl+Alt (the default), Ctrl+Alt or Win+Alt, chosen on the page. A
   combination that another program or Windows has taken already gets a thin red frame there, and each of its keys
   that does nothing is named. A window without an entry can be kept as a game with one click.
 
 Without the Toolbox the program runs too: a double-click starts it, and after a moment it shows a tray icon of its
-own (status, Play for each game, Quit). Its settings then stand in `data\settings.json`.
+own (status, Start with Windows, Check for updates, Quit). Its settings then stand in `data\settings.json`.
 
 ### What it does not do
 
@@ -54,8 +62,8 @@ own (status, Play for each game, Quit). Its settings then stand in `data\setting
 
 - **Finding the game**: a shown window whose program (`Rayman Legends.exe`) has an entry. Splash screens, launchers'
   small windows, tool windows and hidden helper windows are not taken: the biggest real window of the process is.
-  After the entry's waiting time (none by default) the window is taken. Windows that are already open when the program
-  starts – or when an entry is added – are taken at once.
+  It is taken at once – a game that rebuilds its window right after starting is put back at once as well (see
+  Holding it). Windows that are already open when the program starts – or when an entry is added – are taken too.
 - **Taking it**: frame and edges removed, placed exactly on the zone of the screen it is on, not activated.
 - **Holding it**: if the game moves or resizes itself, it is put back at once (at most three times in two
   seconds – a game that keeps undoing it is left alone and its entry says “does not take the size”; clicking into
@@ -63,6 +71,13 @@ own (status, Play for each game, Quit). Its settings then stand in `data\setting
   (a game may change its style without moving). In front of the taskbar only while the game is the active window
   (or a window that belongs to it, such as the overlay Citrix puts over its session) – and looked at once a second:
   a program that takes “on top” away by itself (Citrix does) gets it back.
+- **Keeping the mouse in** (if switched on for the game): while the game is the active window the mouse cannot
+  leave it (`ClipCursor` on the inside of the window). Another window active – Alt+Tab, the Windows key (Start
+  menu, search, taskbar) – or the game minimised, given back or ended lets it go. Some games let go of every clip
+  themselves, many times a second (They Are Billions): so a low-level mouse hook holds it too – a move over the
+  edge never happens, the mouse is put on the edge instead. Windows lets go of a clip at times by itself; while the mouse is held the
+  program looks every 50 ms and sets it again. Only a clip this program set is let go – one a game set itself
+  stays.
 - **Giving back**: removing or switching off an entry, “Give the frame back”, Stop and Quit give each window its
   styles and its old place back. Only a crash of the program leaves a window as it is.
 
@@ -85,13 +100,13 @@ kit is used instead. Screen Zones needs a kit that knows keys pointing into a li
 | `assets\i18n.json` | every text, German and English |
 | `assets\icon.ico` | the icon, made from `assets\logo_source.png` |
 
-A new setting of a game is one field in `Game` and one line in `page` (inside `l.item`); a new zone is one entry in `Zone` with its
+A new setting of a game is one field in `Game` and one line in `page` (inside `l.item_renamed`); a new zone is one entry in `Zone` with its
 rectangle and its texts.
 
 **Tests**: `cargo test` – zones, page, buttons, texts, and taking and giving back a hidden window
 of the test itself (nothing pops up). `cargo test -- --ignored --test-threads=1` adds the whole chain with Windows'
 real events against a window of a second process (fully transparent, never activated, lets clicks through – only a
-taskbar button shows for a moment): it appears, waits, is taken, gets its frame back and loses it again, moves
+taskbar button shows for a moment): it appears and is taken at once, gets its frame back and loses it again, moves
 itself and is put back, changes zone, and gets everything back on Stop. `keys_on_this_pc` (also `--ignored`, with
 `--nocapture`) prints which key combinations are taken on this PC.
 
@@ -109,15 +124,17 @@ on purpose (why)
   size on any other screen, on the screen the window is on instead of always the main screen
 - ✔ the position switched on the page moves the running game at once ↻ through the Toolbox's `set` instead of the
   script re-reading its `data\settings.json`
-- ✔ 3 seconds for the game to finish its window ↻ a waiting time per entry, 0 by default: a game that changes its
-  window afterwards gets it fixed again at once
+- ✔ 3 seconds for the game to finish its window ↻ no waiting: the window is taken at once, and a game that changes
+  it afterwards gets it fixed again at once (a waiting time per entry existed up to 1.0, all at 0 – taken out
+  2026-11-27)
 - ✔ the frame removed again when the game brings it back ↻ on the game's own move/resize at once, otherwise within a
   second (the script looked every 300 ms whether it was running or not)
 - ✔ in front of the taskbar only while active
 - ✔ started before or after the game
 - ↻ waited at most 5 minutes for the game and ended with it – Screen Zones runs in the background and takes the
   game at every start
-- ✔ “Play” opens `uplay://launch/410/0` ↻ per entry, also in the tray menu
+- ↻ “Play” opened `uplay://launch/410/0` – a Play per entry existed up to 1.0 and was taken out (2026-11-27): the
+  games are started the usual way, Screen Zones takes them wherever they come from
 - ✔ the hint “set windowed mode at 2560×1440 once in the game” ↻ per entry, with the size of its zone
 - ✔ all of it with the real Rayman Legends (hand test 2026-11-18): three zones, the options menu (frame comes back),
   Alt+Tab, Stop (frame comes back)
@@ -126,9 +143,9 @@ on purpose (why)
 
 Not built yet:
 
-- **Special cases**: games running as administrator (the program started through a task with admin rights), keeping
-  the mouse inside the zone (`ClipCursor`, for games that scroll at the screen's edge), own zones (fixed pixels,
-  shares of the width), detecting exclusive fullscreen and saying so.
+- **Special cases**: games running as administrator (the program started through a task with admin rights), detecting
+  exclusive fullscreen and saying so. (Own zones: built 2026-11-28 – zone “Own” with a typed aspect ratio such as
+  32:9 or 4:3 and left/middle/right; fixed pixels were left out on purpose, they only fit one screen.)
 - **Which screen, per game** (idea of the user, 2026-11-22): with more than one screen, each entry also names the
   screen its zone (left, middle, right half …) is placed on, instead of always the screen the game opened on. A
   default for all entries is chosen once on the page (e.g. "the main screen" or "the screen the game opens on" –
@@ -136,8 +153,7 @@ Not built yet:
   by something that survives a restart and a changed order (the monitor's device name / position), and an entry
   whose screen is missing falls back to the default.
 - **From Steam Shortcuts** (idea 2026-11-18): read the shortcut Steam Shortcuts made for a game (its path / target),
-  so an entry can be filled from there instead of typing exe and Play target.
-- **Extensions**: a black background around the game (“cinema mode”, toggled with a key); start parameters per game
-  (`-windowed`); scaling a smaller picture up to the zone; two games side by side with a key that swaps them; a zone
+  so an entry can be filled from there instead of typing the exe.
+- **Extensions**: a black background around the game (“cinema mode”, toggled with a key); scaling a smaller picture up to the zone; two games side by side with a key that swaps them; a zone
   editor; profiles; recognising by window title; muting a game that is not active; ready-made entries for known
   games.
