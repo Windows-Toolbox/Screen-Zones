@@ -44,8 +44,9 @@ pictures need one from 2026-11-27 on (before that: "needs a newer Toolbox" for t
   combination that another program or Windows has taken already gets a thin red frame there, and each of its keys
   that does nothing is named. A window without an entry can be kept as a game with one click.
 
-Without the Toolbox the program runs too: a double-click starts it, and after a moment it shows a tray icon of its
-own (status, Start with Windows, Check for updates, Quit). Its settings then stand in `data\settings.json`.
+The program shows a tray icon of its own, with and without the Toolbox (status, Settings, Start with Windows, Check
+for updates, Quit) – a double-click on the exe starts it. **Settings** opens its page in the Toolbox if it runs;
+otherwise the same page opens in a small window of its own.
 
 ### What it does not do
 
