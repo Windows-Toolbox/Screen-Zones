@@ -625,14 +625,16 @@ pub fn work(rt: Runtime<Zones>) {
     // The thread's message queue exists from its first look into it – before anybody posts to it.
     let mut msg: MSG = unsafe { std::mem::zeroed() };
     unsafe { PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_NOREMOVE) };
-    // The kit wakes `Runtime::sleep` on a changed setting, a button, Start and Stop; this thread passes that on
-    // to the message loop.
+    // The kit has news on a changed setting, a button, Start and Stop; this thread passes it on to the message
+    // loop. `news`, not `rt.sleep`: a second thread in `sleep` would let Quit end the program before `w.stop()`
+    // gave the mouse and the windows back.
     {
-        let rt = rt.clone();
+        let mut news = rt.news();
         std::thread::spawn(move || {
             loop {
-                rt.sleep(Duration::from_secs(3600));
-                unsafe { PostThreadMessageW(tid, WM_WAKE, 0, 0) };
+                if news.wait(Duration::from_secs(3600)) {
+                    unsafe { PostThreadMessageW(tid, WM_WAKE, 0, 0) };
+                }
             }
         });
     }
