@@ -39,6 +39,10 @@ pictures need one from 2026-11-27 on (before that: "needs a newer Toolbox" for t
   for games that do not hold the mouse themselves outside of exclusive fullscreen, such as Assassin's Creed);
   **Give the frame back**; **Remove**. The name: with Detail click the name itself and type; without Detail
   **Rename** in the open entry. The game is still recognised by its program file.
+- **Working beside the game** (off until switched on): the game stays in front of the taskbar while you work in a window
+  beside it, as if the two halves were two screens. The taskbar comes back with the mouse at the bottom edge of the
+  screen below the game (until the mouse leaves it), with the Windows key, or with a click on its free part or the desktop. A window
+  opened over the game lies in front of the game; click the game to bring it back.
 - **Keys** (off until switched on): the arrows ← / ↓ / → put the active window into 16:9 left / middle / right,
   ↑ gives its frame back – together with Win+Ctrl+Alt (the default), Ctrl+Alt or Win+Alt, chosen on the page. A
   combination that another program or Windows has taken already gets a thin red frame there, and each of its keys
@@ -63,15 +67,19 @@ otherwise the same page opens in a small window of its own.
 
 - **Finding the game**: a shown window whose program (`Rayman Legends.exe`) has an entry. Splash screens, launchers'
   small windows, tool windows and hidden helper windows are not taken: the biggest real window of the process is.
-  It is taken at once – a game that rebuilds its window right after starting is put back at once as well (see
+  If a program first opens a splash screen and then a much bigger window, or hides its first window, the
+  later one is the game. It is taken at once – a game that rebuilds its window right after starting is put back at once as well (see
   Holding it). Windows that are already open when the program starts – or when an entry is added – are taken too.
 - **Taking it**: frame and edges removed, placed exactly on the zone of the screen it is on, not activated.
 - **Holding it**: if the game moves or resizes itself, it is put back at once (at most three times in two
-  seconds – a game that keeps undoing it is left alone and its entry says “does not take the size”; clicking into
-  the game tries again). While a game is held the program also looks once a second whether the frame came back
+  seconds – a game that keeps undoing it is left alone and its entry says “does not take the size”). It is tried twice
+  more, 5 and another 15 seconds later – many games only refuse while they load – and again when you switch to the
+  game. While a game is held the program also looks once a second whether the frame came back
   (a game may change its style without moving). In front of the taskbar only while the game is the active window
   (or a window that belongs to it, such as the overlay Citrix puts over its session) – and looked at once a second:
-  a program that takes “on top” away by itself (Citrix does) gets it back.
+  a program that takes “on top” away by itself (Citrix does) gets it back. With “Working beside the game” it stays in
+  front while the active window lies beside it. The desktop, the Start menu and the window switcher come before it as
+  long as they are open. A program that does not answer (loading, hanging) is left alone until it does.
 - **Keeping the mouse in** (if switched on for the game): while the game is the active window the mouse cannot
   leave it (`ClipCursor` on the inside of the window). Another window active – Alt+Tab, the Windows key (Start
   menu, search, taskbar) – or the game minimised, given back or ended lets it go. Some games let go of every clip
@@ -80,7 +88,11 @@ otherwise the same page opens in a small window of its own.
   program looks every 50 ms and sets it again. Only a clip this program set is let go – one a game set itself
   stays.
 - **Giving back**: removing or switching off an entry, “Give the frame back”, Stop and Quit give each window its
-  styles and its old place back. Only a crash of the program leaves a window as it is.
+  styles and its old place back. After “Give the frame back” a game is left alone until it ends. Only a crash of the program –
+  or a game that hangs while Screen Zones quits – leaves a window as it is.
+
+- **The log** (Advanced → Open the log): one line when a window is taken, one when it is let go, and one with the size
+  it keeps when a game refuses. Program names, window classes and sizes – never window titles.
 
 ## Building
 
@@ -104,11 +116,11 @@ kit is used instead. Screen Zones needs a kit that knows keys pointing into a li
 A new setting of a game is one field in `Game` and one line in `page` (inside `l.item_renamed`); a new zone is one entry in `Zone` with its
 rectangle and its texts.
 
-**Tests**: `cargo test` – zones, page, buttons, texts, and taking and giving back a hidden window
+**Tests**: `cargo test` – zones, page, buttons, texts, who is in front, and taking and giving back hidden windows
 of the test itself (nothing pops up). `cargo test -- --ignored --test-threads=1` adds the whole chain with Windows'
-real events against a window of a second process (fully transparent, never activated, lets clicks through – only a
-taskbar button shows for a moment): it appears and is taken at once, gets its frame back and loses it again, moves
-itself and is put back, changes zone, and gets everything back on Stop. `keys_on_this_pc` (also `--ignored`, with
+real events against windows of a second process (fully transparent, never activated, letting clicks through – only a
+taskbar button shows for a moment): a well-behaved game, one with a splash screen, one that hides its first window, one
+that refuses the size while loading, and one that never takes it. `keys_on_this_pc` (also `--ignored`, with
 `--nocapture`) prints which key combinations are taken on this PC.
 
 ## What the Rayman script could do – the checklist
@@ -147,12 +159,12 @@ Not built yet:
 - **Special cases**: games running as administrator (the program started through a task with admin rights), detecting
   exclusive fullscreen and saying so. (Own zones: built 2026-11-28 – zone “Own” with a typed aspect ratio such as
   32:9 or 4:3 and left/middle/right; fixed pixels were left out on purpose, they only fit one screen.)
-- **Which screen, per game** (idea of the user, 2026-11-22): with more than one screen, each entry also names the
-  screen its zone (left, middle, right half …) is placed on, instead of always the screen the game opened on. A
-  default for all entries is chosen once on the page (e.g. "the main screen" or "the screen the game opens on" –
-  today's behaviour); an entry follows that default until it is given a screen of its own. Screens are told apart
-  by something that survives a restart and a changed order (the monitor's device name / position), and an entry
-  whose screen is missing falls back to the default.
+- **Which screen** (decided 2026-12-22, instead of a screen per game): one choice for all of Screen Zones – “Automatic”
+  (the screen the game opens on, as today) or one screen from a list of all connected ones, with name and size. Screens
+  are told apart by something that survives a restart and a changed order; while the chosen one is missing, “Automatic”
+  applies and the page says so.
+- **Zone for new games** (decided 2026-12-22): chosen once, instead of 16:9 middle for every new entry; better names from
+  Steam's own files; the size a refusing game keeps and what to set, in its entry.
 - **From Steam Shortcuts** (idea 2026-11-18): read the shortcut Steam Shortcuts made for a game (its path / target),
   so an entry can be filled from there instead of typing the exe.
 - **Extensions**: a black background around the game (“cinema mode”, toggled with a key); scaling a smaller picture up to the zone; two games side by side with a key that swaps them; a zone

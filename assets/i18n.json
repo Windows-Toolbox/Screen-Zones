@@ -5,6 +5,8 @@
     "en": "Stopped – no windows are being placed right now. “Start” above switches it on; with “Start with Windows” it always runs in the background."
   },
   "status.held": { "de": "Hält: {games}", "en": "Holding: {games}" },
+  "status.refused": { "de": "Nimmt die Größe nicht an: {games}", "en": "Does not take the size: {games}" },
+  "status.denied": { "de": "Als Administrator gestartet: {games}", "en": "Started as administrator: {games}" },
   "status.no_games": {
     "de": "Läuft – noch kein Spiel eingetragen (oben „+ Spiel hinzufügen“)",
     "en": "Running – No game entered yet (“+ Add a game” above)"
@@ -15,8 +17,8 @@
   "game.not_running": { "de": "Läuft nicht – wird beim nächsten Start von selbst gesetzt", "en": "Not running – placed by itself at its next start" },
   "game.held": { "de": "Gehalten: {zone}, {w}×{h}", "en": "Held: {zone}, {w}×{h}" },
   "game.refused": {
-    "de": "Das Spiel nimmt die Größe nicht an – im Spiel Fenstermodus mit {w}×{h} einstellen. Ins Spiel klicken versucht es erneut.",
-    "en": "The game does not take the size – set windowed mode at {w}×{h} in the game. Clicking into the game tries again."
+    "de": "Das Spiel nimmt die Größe nicht an – im Spiel Fenstermodus mit {w}×{h} einstellen. Es wird bis zu zweimal von selbst neu versucht, und jedes Mal, wenn du ins Spiel wechselst.",
+    "en": "The game does not take the size – set windowed mode at {w}×{h} in the game. It is tried up to twice more by itself, and each time you switch to the game."
   },
   "game.denied": {
     "de": "Das Spiel läuft mit Administratorrechten – Windows lässt ein normales Programm nicht an sein Fenster. Spiel ohne „Als Administrator ausführen“ starten.",
@@ -37,7 +39,7 @@
   },
   "game.enabled": { "de": "Aktiv", "en": "Active" },
   "game.borderless": { "de": "Rahmen entfernen", "en": "Remove the frame" },
-  "game.on_top": { "de": "Vor der Taskleiste, solange das Spiel aktiv ist", "en": "In front of the taskbar while the game is active" },
+  "game.on_top": { "de": "Vor der Taskleiste", "en": "In front of the taskbar" },
   "game.mouse": {
     "de": "Maus im Fenster festhalten, solange das Spiel aktiv ist – Alt+Tab und die Windows-Taste geben sie frei",
     "en": "Keep the mouse in the window while the game is active – Alt+Tab and the Windows key let it go"
@@ -51,6 +53,16 @@
   "page.add.none": { "de": "Gerade ist kein passendes Fenster offen.", "en": "No suitable window is open right now." },
   "page.add.window": { "de": "+ {title}  ({exe})", "en": "+ {title}  ({exe})" },
   "page.add.refresh": { "de": "Liste aktualisieren", "en": "Refresh the list" },
+
+  "page.beside": { "de": "Neben dem Spiel arbeiten", "en": "Working beside the game" },
+  "page.beside.switch": {
+    "de": "Spiel bleibt vor der Taskleiste, auch wenn du daneben arbeitest",
+    "en": "The game stays in front of the taskbar while you work beside it"
+  },
+  "page.beside.text": {
+    "de": "Gilt für alle Spiele mit „Vor der Taskleiste“. So kommt die Taskleiste wieder nach vorn: mit der Maus an den unteren Bildschirmrand unter dem Spiel gehen, die Windows-Taste drücken oder auf den freien Teil der Taskleiste oder den Desktop klicken. Öffnest du ein Fenster über dem Spiel, liegt es vor dem Spiel.",
+    "en": "Applies to every game with “In front of the taskbar”. To get the taskbar back: move the mouse to the bottom edge of the screen below the game, press the Windows key, or click the free part of the taskbar or the desktop. A window you open over the game lies in front of the game."
+  },
 
   "page.keys": { "de": "Tasten", "en": "Keys" },
   "page.keys.switch": { "de": "Tasten einschalten", "en": "Switch the keys on" },
@@ -72,8 +84,8 @@
 
   "page.guide": { "de": "Gut zu wissen", "en": "Good to know" },
   "page.guide.text": {
-    "de": "Dein Hauptbildschirm hat {sw}×{sh}. Die Zonen 16:9 sind darauf {w169}×{h169} groß, 21:9 Mitte {w219}×{h219}, die Hälften je die halbe Breite. Ein Spiel liegt auf dem Bildschirm, auf dem sein Fenster aufgeht.\n\n•  Im Spiel Fenstermodus einstellen (nicht Vollbild) und als Auflösung die Größe der Zone – das Programm vergrößert das Bild nicht, das Spiel zeichnet in der Größe seines Fensters.\n•  Daneben bleibt der Desktop sichtbar und benutzbar. Solange das Spiel aktiv ist, liegt es vor der Taskleiste; ein Klick daneben nimmt das zurück.\n•  Bringt das Spiel seinen Rahmen zurück (z. B. nach dem Ändern der Optionen), wird er wieder entfernt.\n•  Stopp, Beenden, Entfernen oder Ausschalten eines Eintrags geben dem Fenster seinen Rahmen und seinen alten Platz zurück.\n•  Es werden nur die normalen Fensterfunktionen von Windows benutzt, in das Spiel wird nichts eingeschleust – dieselbe Technik wie bei Borderless Gaming. Bei Spielen mit Kernel-Anti-Cheat gibt es trotzdem keine Garantie.\n•  Spiele, die mit Administratorrechten laufen, kann ein normales Programm nicht verändern – der Eintrag sagt es dann.",
-    "en": "Your main screen is {sw}×{sh}. On it the 16:9 zones are {w169}×{h169}, 21:9 middle {w219}×{h219}, the halves half the width each. A game lies on the screen its window opens on.\n\n•  Set windowed mode in the game (not fullscreen) and the zone's size as its resolution – the program does not scale the picture, the game draws at the size of its window.\n•  The desktop next to it stays visible and usable. While the game is active it lies in front of the taskbar; a click elsewhere takes that back.\n•  If the game brings its frame back (e.g. after changing its options), it is removed again.\n•  Stop, Quit, removing or switching off an entry give the window its frame and its old place back.\n•  Only the normal window functions of Windows are used, nothing is injected into the game – the same technique as Borderless Gaming. For games with kernel anti-cheat there is still no guarantee.\n•  Games that run with administrator rights cannot be changed by a normal program – the entry then says so."
+    "de": "Dein Hauptbildschirm hat {sw}×{sh}. Die Zonen 16:9 sind darauf {w169}×{h169} groß, 21:9 Mitte {w219}×{h219}, die Hälften je die halbe Breite. Ein Spiel liegt auf dem Bildschirm, auf dem sein Fenster aufgeht.\n\n•  Im Spiel Fenstermodus einstellen (nicht Vollbild) und als Auflösung die Größe der Zone – das Programm vergrößert das Bild nicht, das Spiel zeichnet in der Größe seines Fensters.\n•  Daneben bleibt der Desktop sichtbar und benutzbar. Solange das Spiel aktiv ist, liegt es vor der Taskleiste; ein Klick daneben nimmt das zurück (außer „Spiel bleibt vor der Taskleiste“ ist eingeschaltet).\n•  Bringt das Spiel seinen Rahmen zurück (z. B. nach dem Ändern der Optionen), wird er wieder entfernt.\n•  Stopp, Beenden, Entfernen oder Ausschalten eines Eintrags geben dem Fenster seinen Rahmen und seinen alten Platz zurück.\n•  Es werden nur die normalen Fensterfunktionen von Windows benutzt, in das Spiel wird nichts eingeschleust – dieselbe Technik wie bei Borderless Gaming. Bei Spielen mit Kernel-Anti-Cheat gibt es trotzdem keine Garantie.\n•  Spiele, die mit Administratorrechten laufen, kann ein normales Programm nicht verändern – der Eintrag sagt es dann.",
+    "en": "Your main screen is {sw}×{sh}. On it the 16:9 zones are {w169}×{h169}, 21:9 middle {w219}×{h219}, the halves half the width each. A game lies on the screen its window opens on.\n\n•  Set windowed mode in the game (not fullscreen) and the zone's size as its resolution – the program does not scale the picture, the game draws at the size of its window.\n•  The desktop next to it stays visible and usable. While the game is active it lies in front of the taskbar; a click elsewhere takes that back (unless “The game stays in front of the taskbar” is switched on).\n•  If the game brings its frame back (e.g. after changing its options), it is removed again.\n•  Stop, Quit, removing or switching off an entry give the window its frame and its old place back.\n•  Only the normal window functions of Windows are used, nothing is injected into the game – the same technique as Borderless Gaming. For games with kernel anti-cheat there is still no guarantee.\n•  Games that run with administrator rights cannot be changed by a normal program – the entry then says so."
   },
   "page.advanced": { "de": "Erweitert", "en": "Advanced" },
   "page.open_log": { "de": "Protokoll öffnen", "en": "Open the log" },

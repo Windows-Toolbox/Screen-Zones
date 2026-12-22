@@ -7,6 +7,9 @@
 //!
 //! Everything the worker took it gives back – when an entry is removed or switched off, on "Give the frame back",
 //! when the program is stopped or quits. No window stays without its frame.
+//!
+//! The log names a window when it is taken, when it refuses and when it is let go – program, window class, sizes.
+//! Never its title: that may be private (a document, a chat).
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -35,6 +38,7 @@ pub enum GameState {
     Refused,
     /// The game runs with admin rights.
     Denied,
+    /// Minimised – or the game hid its window.
     Minimized,
     /// "Give the frame back" was clicked – left alone until "Put it back" or the next start of the game.
     Released,
@@ -105,12 +109,86 @@ struct Held {
     /// Moved with a key, no entry.
     by_key: bool,
     state: GameState,
+    /// When it was taken, and how big it was then (its area) – a much bigger window soon after is the real game.
+    since: Instant,
+    area: i64,
+    /// The game hid the window (`IsWindowVisible` alone would not do: a window may be taken before it is shown).
+    hidden: bool,
+    /// The window it was taken for, because the game had hidden that one – shown again, that one is the game again.
+    instead_of: Option<Hwnd>,
     /// When it was put back into its zone lately – a game that undoes it more than `FIXES` times in `FIX_TIME`
     /// is left alone ("refuses the size") instead of fought with.
     fixes: Vec<Instant>,
+    /// It refused: when it was given up or tried again last, and how many of the later tries (`RETRY`) are used up.
+    /// Kept for a while after it fits: some games take the size for a moment and then undo it.
+    refused: Option<(Instant, usize)>,
     on_top_now: bool,
-    /// It took "on top" away by itself once – logged once, not every second.
-    top_lost: bool,
+    /// When Screen Zones changed that last (never: `None`) – for `TOP_SETTLE` after it the order of the windows is made
+    /// sure of.
+    on_top_since: Option<Instant>,
+    /// It is the active window.
+    active: bool,
+    /// It was the active window, and nothing was put over it since – so it may stay in front while one works in a
+    /// window beside it ("Stay in front", `front`).
+    kept: bool,
+    /// A window that is "on top" itself was opened over it. If it is still there when one goes on beside the game, the
+    /// game stays behind it.
+    above: Option<Hwnd>,
+    /// For the log: how often it was put back, took "on top" away by itself, and whether the mouse was held.
+    put_back: u32,
+    top_lost: u32,
+    mouse_held: bool,
+}
+
+impl Held {
+    /// A new chance for a game that refused: clicked into, restored, or its entry changed.
+    fn forgive(&mut self) {
+        self.fixes.clear();
+        self.refused = None;
+        if self.state == GameState::Refused {
+            self.state = GameState::Held;
+        }
+    }
+}
+
+/// What the active window is to a held game.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Active {
+    /// The game itself, or a window that belongs to it.
+    Game,
+    /// The taskbar, the Start menu, the window switcher, the desktop, the menu of a tray icon: open for a moment, then
+    /// one goes on.
+    Shell,
+    /// A window over the game's place: this one.
+    Over(Hwnd),
+    /// A window beside the game – or none (Windows is just switching).
+    Beside,
+}
+
+/// Is the game in front of the taskbar? While it is active, as ever. With "Stay in front" (`stay`) also while a window
+/// beside it is active, once it was active itself – until a window over its place is chosen. The Start menu and the
+/// taskbar come before it for as long as they are used; so does the taskbar fetched with the mouse (`fetched`) – even
+/// for an active game beside the one the mouse is below, or only a part of the taskbar would show.
+fn front(kept: &mut bool, active: Active, stay: bool, fetched: bool) -> bool {
+    match active {
+        Active::Game => {
+            *kept = true;
+            !fetched
+        }
+        Active::Over(_) => {
+            *kept = false;
+            false
+        }
+        Active::Shell => false,
+        Active::Beside => stay && *kept && !fetched,
+    }
+}
+
+/// The taskbar fetched with the mouse at the bottom edge of the screen, below a game that stays in front (`hwnd`).
+struct Fetched {
+    hwnd: Hwnd,
+    /// When the mouse was last at the taskbar or something opened from it.
+    used: Instant,
 }
 
 const FIXES: usize = 3;
@@ -119,6 +197,24 @@ const FIX_TIME: Duration = Duration::from_secs(2);
 const LOOK: Duration = Duration::from_secs(1);
 /// The list of windows on the page is built again this long after windows came or went – once for a burst.
 const LIST_DELAY: Duration = Duration::from_millis(500);
+/// A game that refused gets one more try this long after it did, and another this long after that one – many only
+/// refuse while they are loading.
+const RETRY: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(15)];
+/// In its zone for so long, a game that refused counts as one that takes the size.
+const SETTLED: Duration = Duration::from_secs(30);
+/// So long after its first window a program's much bigger one is taken for the real game (the first was a splash
+/// screen or a launcher). Later, a second big window is just that: a second window.
+const STARTING: Duration = Duration::from_secs(60);
+/// Some games take "on top" away right after they became active (GTA V, Citrix): looked at again this soon, instead of
+/// with the next regular look – the taskbar would show until then.
+const TOP_LOOKS: [Duration; 2] = [Duration::from_millis(100), Duration::from_millis(350)];
+/// So long after a change the order of the windows is made sure of, in both directions: Windows may lose a change
+/// (`win::set_topmost`). Later a game that puts itself "on top" is left alone.
+const TOP_SETTLE: Duration = Duration::from_millis(1500);
+/// While a game stays in front of the taskbar: the look whether the mouse is at the bottom edge to fetch it …
+const EDGE_LOOK: Duration = Duration::from_millis(100);
+/// … and how long the mouse may be off the taskbar before the game comes back – the way to a preview above it.
+const EDGE_STAY: Duration = Duration::from_millis(400);
 /// While the mouse is held: the look whether Windows (or the game) let it go – it is held again at once.
 const CLIP_LOOK: Duration = Duration::from_millis(50);
 
@@ -146,8 +242,8 @@ pub struct Watcher {
     settings: Settings,
     taken: Taken,
     held: HashMap<Hwnd, Held>,
-    /// Process → exe (lower case): "Give the frame back" – left alone.
-    released: HashMap<u32, String>,
+    /// Process → exe (lower case) and when the process was started: "Give the frame back" – left alone until it ends.
+    released: HashMap<u32, (String, Option<u64>)>,
     hooks: Vec<HWINEVENTHOOK>,
     /// "Moved" is reported only for the windows of held games, so it is hooked per process.
     moves: HashMap<u32, HWINEVENTHOOK>,
@@ -162,6 +258,10 @@ pub struct Watcher {
     /// else stays).
     clip: Option<(Hwnd, Rect)>,
     last_clip: Instant,
+    /// When to look again whether the games are still "on top" (`TOP_LOOKS`).
+    top_looks: Vec<Instant>,
+    fetched: Option<Fetched>,
+    last_edge: Instant,
 }
 
 fn key(exe: &str) -> String {
@@ -184,6 +284,9 @@ impl Watcher {
             last_look: Instant::now(),
             clip: None,
             last_clip: Instant::now(),
+            top_looks: vec![],
+            fetched: None,
+            last_edge: Instant::now(),
         }
     }
 
@@ -209,8 +312,10 @@ impl Watcher {
     /// Stops watching and gives every window back.
     pub fn stop(&mut self) {
         self.free_mouse();
+        let originals: Vec<_> = self.taken.lock().unwrap_or_else(|e| e.into_inner()).drain().collect();
+        win::give_back_all(originals);
         for hwnd in self.held.keys().copied().collect::<Vec<_>>() {
-            self.give_back(hwnd);
+            self.forget(hwnd);
         }
         for h in self.hooks.drain(..).chain(self.moves.drain().map(|(_, h)| h)) {
             unsafe { UnhookWinEvent(h) };
@@ -249,10 +354,15 @@ impl Watcher {
     pub fn settings(&mut self, settings: Settings) {
         let old = std::mem::replace(&mut self.settings, settings);
         for hwnd in self.held.keys().copied().collect::<Vec<_>>() {
-            let h = &self.held[&hwnd];
+            let h = self.held.get_mut(&hwnd).expect("just listed");
             if h.by_key {
-                continue;
+                // Moved with a key and entered since ("Keep it as a game"): from now on it follows its entry.
+                if !self.settings.games.iter().any(|g| key(&g.exe) == h.exe) {
+                    continue;
+                }
+                h.by_key = false;
             }
+            let h = &self.held[&hwnd];
             let Some(target) = self.game(&h.exe).map(Target::of) else {
                 self.give_back(hwnd); // removed or switched off
                 continue;
@@ -260,21 +370,26 @@ impl Watcher {
             if target != h.target {
                 if h.target.borderless && !target.borderless {
                     // The frame comes back: give everything back, then place the framed window.
-                    if let Some(o) = self.taken.lock().unwrap_or_else(|e| e.into_inner()).get(&hwnd) {
-                        win::give_back(hwnd, o);
+                    let original = self.taken.lock().unwrap_or_else(|e| e.into_inner()).get(&hwnd).copied();
+                    if let Some(o) = original {
+                        win::give_back(hwnd, &o);
                     }
                 }
                 let h = self.held.get_mut(&hwnd).expect("just looked up");
                 h.target = target;
-                h.fixes.clear();
+                h.forgive();
                 self.put(hwnd);
             }
         }
         // A zone chosen anew for a released game: it is wanted back.
         for g in &self.settings.games {
             if old.games.iter().any(|o| key(&o.exe) == key(&g.exe) && (o.zone != g.zone || o.custom != g.custom)) {
-                self.released.retain(|_, exe| *exe != key(&g.exe));
+                self.released.retain(|_, (exe, _)| *exe != key(&g.exe));
             }
+        }
+        if old.stay_in_front != self.settings.stay_in_front {
+            self.fetched = None;
+            self.tops(win::foreground());
         }
         self.keys(self.settings.hotkeys.then_some(self.settings.keys));
         self.scan();
@@ -288,12 +403,12 @@ impl Watcher {
                     for hwnd in self.held.iter().filter(|(_, h)| h.exe == exe).map(|(w, _)| *w).collect::<Vec<_>>() {
                         let pid = self.held[&hwnd].pid;
                         self.give_back(hwnd);
-                        self.released.insert(pid, exe.clone());
+                        self.released.insert(pid, (exe.clone(), win::process_start(pid)));
                     }
                 }
                 Order::Retake(exe) => {
                     let exe = key(&exe);
-                    self.released.retain(|_, e| *e != exe);
+                    self.released.retain(|_, (e, _)| *e != exe);
                     self.scan();
                 }
             }
@@ -312,7 +427,25 @@ impl Watcher {
     /// it put back at once as well (the move event) – no waiting time needed (the Rayman script waited 3 s).
     fn seen(&mut self, w: &win::Window) {
         let exe = key(&w.exe);
-        if self.game(&exe).is_none() || self.held.values().any(|h| h.pid == w.pid) || self.released.contains_key(&w.pid) {
+        if self.game(&exe).is_none() || self.released.contains_key(&w.pid) {
+            return;
+        }
+        if let Some((&hwnd, h)) = self.held.iter().find(|(_, h)| h.pid == w.pid) {
+            // The program has a window that is held already. This one is the real game if that one is gone or hidden,
+            // or – while the game is starting – was much smaller: a splash screen, a launcher. Or if that one was only
+            // taken while the game had hidden this one.
+            let first = h.hidden || !win::exists(hwnd) || h.instead_of == Some(w.hwnd) || (h.since.elapsed() < STARTING && w.area > 2 * h.area);
+            if hwnd == w.hwnd || !first {
+                return;
+            }
+            let hidden = h.hidden.then_some(hwnd);
+            kit::app::log(&format!("{exe}: a new window ({}) instead of the first one ({})", win::class(w.hwnd), win::class(hwnd)));
+            self.give_back(hwnd);
+            let Some(target) = self.game(&exe).map(Target::of) else { return };
+            self.hold(w.hwnd, w.pid, &exe, target, false);
+            if let Some(h) = self.held.get_mut(&w.hwnd) {
+                h.instead_of = hidden;
+            }
             return;
         }
         self.take(w.pid, &exe);
@@ -326,9 +459,44 @@ impl Watcher {
         self.hold(w.hwnd, pid, exe, target, false);
     }
 
+    /// The held window is gone: is another one of the same program there already, the real game after its splash screen?
+    fn gone(&mut self, hwnd: Hwnd) {
+        let Some((pid, exe)) = self.held.get(&hwnd).map(|h| (h.pid, h.exe.clone())) else { return };
+        self.forget(hwnd);
+        if !self.released.contains_key(&pid) {
+            self.take(pid, &exe);
+        }
+    }
+
     fn hold(&mut self, hwnd: Hwnd, pid: u32, exe: &str, target: Target, by_key: bool) {
         self.taken.lock().unwrap_or_else(|e| e.into_inner()).entry(hwnd).or_insert_with(|| win::original(hwnd));
-        self.held.insert(hwnd, Held { pid, exe: exe.to_string(), target, by_key, state: GameState::Held, fixes: vec![], on_top_now: false, top_lost: false });
+        let (rect, screen) = (win::window_rect(hwnd).unwrap_or_default(), win::screen_of(hwnd));
+        let zone = target.zone.rect(screen, &target.custom);
+        let by = if by_key { ", by key" } else { "" };
+        kit::app::log(&format!("{exe}: taken{by} – {}, {} on a screen {}×{}, into {}", win::class(hwnd), at(rect), screen.w, screen.h, at(zone)));
+        let area = rect.w as i64 * rect.h as i64;
+        let new = Held {
+            pid,
+            exe: exe.to_string(),
+            target,
+            by_key,
+            state: GameState::Held,
+            since: Instant::now(),
+            area,
+            hidden: false,
+            instead_of: None,
+            fixes: vec![],
+            refused: None,
+            on_top_now: false,
+            on_top_since: None,
+            active: false,
+            kept: false,
+            above: None,
+            put_back: 0,
+            top_lost: 0,
+            mouse_held: false,
+        };
+        self.held.insert(hwnd, new);
         if let std::collections::hash_map::Entry::Vacant(e) = self.moves.entry(pid) {
             let h = hook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, pid);
             if !h.is_null() {
@@ -345,63 +513,211 @@ impl Watcher {
             h.state = GameState::Minimized;
             return;
         }
+        if win::hung(hwnd) {
+            return; // the regular look puts it there as soon as it answers
+        }
         let zone = h.target.zone.rect(win::screen_of(hwnd), &h.target.custom);
+        let before = h.state;
         h.state = match win::place(hwnd, zone, h.target.borderless) {
             Ok(()) => GameState::Held,
             Err(win::Denied) => GameState::Denied,
         };
-        self.on_top(hwnd, win::is_active(hwnd, win::foreground()));
+        if h.state == GameState::Denied && before != GameState::Denied {
+            kit::app::log(&format!("{} runs with administrator rights – its window cannot be changed", h.exe));
+        }
+        self.on_top(hwnd, win::foreground());
+        self.top_looks_from_now();
     }
 
     /// The window moved, or the regular look: back into the zone if the game undid it.
     fn check(&mut self, hwnd: Hwnd) {
         if !win::exists(hwnd) {
-            self.forget(hwnd);
+            self.gone(hwnd);
             return;
         }
         let Some(h) = self.held.get_mut(&hwnd) else { return };
-        if matches!(h.state, GameState::Denied | GameState::Refused) {
+        if h.state == GameState::Denied {
             return;
         }
-        if win::minimized(hwnd) {
+        h.hidden &= !win::visible(hwnd);
+        if win::minimized(hwnd) || h.hidden {
             h.state = GameState::Minimized;
             return;
         }
         let zone = h.target.zone.rect(win::screen_of(hwnd), &h.target.custom);
         if win::fits(hwnd, zone, h.target.borderless) {
             h.state = GameState::Held;
+            if h.refused.is_some_and(|(last, _)| last.elapsed() > SETTLED) {
+                h.refused = None;
+            }
             return;
         }
+        if win::hung(hwnd) {
+            return; // it would only use up the tries
+        }
         let now = Instant::now();
+        if let Some((last, tries)) = h.refused {
+            // Left alone, except for the later tries: one placing each, no fight.
+            h.state = GameState::Refused;
+            if RETRY.get(tries).is_some_and(|t| now.duration_since(last) >= *t) {
+                h.refused = Some((now, tries + 1));
+                h.put_back += 1;
+                self.put(hwnd);
+                if let Some(h) = self.held.get_mut(&hwnd)
+                    && h.state == GameState::Held
+                {
+                    h.state = GameState::Refused; // until the next look finds it in its zone
+                }
+            }
+            return;
+        }
         h.fixes.retain(|t| now.duration_since(*t) < FIX_TIME);
         if h.fixes.len() >= FIXES {
             h.state = GameState::Refused;
-            kit::app::log(&format!("{} does not take the size {}×{}", h.exe, zone.w, zone.h));
+            h.refused = Some((now, 0));
+            let (screen, rect, (style, ex)) = (win::screen_of(hwnd), win::window_rect(hwnd).unwrap_or_default(), win::styles(hwnd));
+            kit::app::log(&format!(
+                "{} does not take the size {}×{}: it stays at {} on a screen {}×{} ({}, style {style:08x}/{ex:08x}), {} s after it was taken",
+                h.exe,
+                zone.w,
+                zone.h,
+                at(rect),
+                screen.w,
+                screen.h,
+                win::class(hwnd),
+                h.since.elapsed().as_secs()
+            ));
             return;
         }
         h.fixes.push(now);
+        h.put_back += 1;
         self.put(hwnd);
     }
 
-    /// Above the taskbar only while the game is the active window – a click elsewhere takes it back. A program
-    /// that takes "on top" away by itself while active (Citrix does) gets it again – at the latest with the
-    /// regular look a second later.
-    fn on_top(&mut self, hwnd: Hwnd, active: bool) {
-        let Some(h) = self.held.get_mut(&hwnd) else { return };
-        let want = active && h.target.on_top && h.state != GameState::Denied;
-        let lost = want && h.on_top_now && !win::topmost(hwnd);
-        if want != h.on_top_now || lost {
-            if lost && !h.top_lost {
-                h.top_lost = true;
-                kit::app::log(&format!("{} took \"on top\" away by itself – set again", h.exe));
+    /// What the active window is to a held one.
+    fn active(&self, hwnd: Hwnd, fg: Hwnd) -> Active {
+        if win::is_active(hwnd, fg) {
+            return Active::Game;
+        }
+        if fg == 0 {
+            return Active::Beside;
+        }
+        if win::passing(fg) {
+            return Active::Shell;
+        }
+        match win::window_rect(hwnd).and_then(|r| win::cover(fg, r)) {
+            // Something "on top" itself that opens over everything – a screenshot tool, the Game Bar – closes again, too.
+            // Another held game does not: it takes the place.
+            Some(w) if w == win::root(fg) && win::topmost(w) && !self.held.contains_key(&w) => Active::Shell,
+            Some(w) => Active::Over(w),
+            None => Active::Beside,
+        }
+    }
+
+    /// In front of the taskbar or not (`front`), `fg` being the active window. A program that takes "on top" away by
+    /// itself (Citrix does) gets it again – at the latest with the regular look a second later.
+    fn on_top(&mut self, hwnd: Hwnd, fg: Hwnd) {
+        if !self.held.contains_key(&hwnd) {
+            return;
+        }
+        let stay = self.settings.stay_in_front;
+        let active = self.active(hwnd, fg);
+        // The taskbar is fetched as a whole: every game on that screen makes room – except the one just clicked into.
+        let fetched = self.fetched.as_ref().is_some_and(|f| if f.hwnd == hwnd { active != Active::Game } else { win::screen_of(f.hwnd) == win::screen_of(hwnd) });
+        let h = self.held.get_mut(&hwnd).expect("just looked up");
+        h.active = active == Active::Game;
+        match active {
+            Active::Shell if !win::passing(fg) => h.above = Some(win::root(fg)),
+            // It is still there: a video or a program that stays "on top" – chosen over the game like any other window.
+            Active::Beside if fg != 0 => {
+                if let Some(w) = h.above.take()
+                    && win::topmost(w)
+                    && win::window_rect(hwnd).is_some_and(|r| win::cover(w, r) == Some(w))
+                {
+                    h.kept = false;
+                }
             }
-            win::set_topmost(hwnd, want);
-            h.on_top_now = want;
+            Active::Game => h.above = None,
+            _ => {}
+        }
+        // The window over it was just chosen – also if the window switcher took "on top" away a moment before.
+        let covered = matches!(active, Active::Over(_)) && (h.on_top_now || (h.kept && h.target.on_top));
+        let want = front(&mut h.kept, active, stay, fetched) && h.target.on_top && h.state != GameState::Denied && !h.hidden && !win::minimized(hwnd);
+        let now = Instant::now();
+        let top = win::topmost(hwnd);
+        let settled = h.on_top_since.is_none_or(|t| now.duration_since(t) >= TOP_SETTLE);
+        let changed = covered || want != h.on_top_now;
+        if changed {
+            h.on_top_since = Some(now);
+        } else if want == top && !matches!(active, Active::Over(w) if !settled && win::in_front(hwnd, w)) {
+            return; // as it should be
+        } else if !want && settled {
+            return; // "on top" by itself, or never touched
+        }
+        if win::hung(hwnd) {
+            return; // the next look does it
+        }
+        h.top_lost += (want && !changed) as u32;
+        h.on_top_now = want;
+        match active {
+            Active::Over(w) => win::put_behind(hwnd, w),
+            _ => win::set_topmost(hwnd, want),
+        }
+        if changed {
+            self.top_looks_from_now();
+        }
+    }
+
+    /// `on_top` for every held window.
+    fn tops(&mut self, fg: Hwnd) {
+        for hwnd in self.held.keys().copied().collect::<Vec<_>>() {
+            self.on_top(hwnd, fg);
+        }
+    }
+
+    fn top_looks_from_now(&mut self) {
+        let now = Instant::now();
+        self.top_looks = TOP_LOOKS.iter().map(|t| now + *t).collect();
+    }
+
+    /// A game that is in front of the taskbar although it is not active – below it the mouse can fetch the taskbar.
+    fn staying(&self) -> bool {
+        self.settings.stay_in_front && (self.fetched.is_some() || self.held.values().any(|h| h.kept && h.on_top_now && !h.active))
+    }
+
+    /// "Stay in front": the game covers a part of the taskbar while one works beside it. The mouse at the bottom edge of
+    /// the screen, below the game, brings the taskbar to the front – as Windows does with a taskbar that hides itself.
+    /// Not while the game is active: there the edge belongs to the game.
+    fn edge(&mut self) {
+        self.last_edge = Instant::now();
+        let fg = win::foreground();
+        let Some((x, y)) = win::cursor() else { return };
+        let was = self.fetched.as_ref().map(|f| f.hwnd);
+        if let Some(f) = &mut self.fetched {
+            let (screen, bar) = (win::screen_of(f.hwnd), win::taskbar_of(f.hwnd));
+            let on_bar = x >= screen.x && x < screen.x + screen.w && y >= screen.y + screen.h - bar.max(2) && y < screen.y + screen.h;
+            if on_bar || win::over_taskbar(x, y) || (fg != 0 && win::passing(fg)) {
+                f.used = Instant::now();
+            }
+            if f.used.elapsed() > EDGE_STAY || win::is_active(f.hwnd, fg) || !self.held.contains_key(&f.hwnd) {
+                self.fetched = None;
+            }
+        }
+        if self.fetched.is_none() {
+            let below = |hwnd: Hwnd, h: &Held| {
+                h.kept && h.on_top_now && !win::is_active(hwnd, fg) && win::window_rect(hwnd).is_some_and(|r| at_edge(x, y, r, win::screen_of(hwnd)))
+            };
+            self.fetched = self.held.iter().find(|(w, h)| below(**w, h)).map(|(w, _)| Fetched { hwnd: *w, used: Instant::now() });
+        }
+        if was != self.fetched.as_ref().map(|f| f.hwnd) {
+            self.tops(fg);
         }
     }
 
     fn give_back(&mut self, hwnd: Hwnd) {
-        if let Some(o) = self.taken.lock().unwrap_or_else(|e| e.into_inner()).remove(&hwnd) {
+        // Taken out first: the lock is not kept while the window's program works on it.
+        let original = self.taken.lock().unwrap_or_else(|e| e.into_inner()).remove(&hwnd);
+        if let Some(o) = original {
             win::give_back(hwnd, &o);
         }
         self.forget(hwnd);
@@ -411,6 +727,8 @@ impl Watcher {
     fn forget(&mut self, hwnd: Hwnd) {
         self.taken.lock().unwrap_or_else(|e| e.into_inner()).remove(&hwnd);
         let Some(h) = self.held.remove(&hwnd) else { return };
+        let mouse = if h.mouse_held { ", mouse held" } else { "" };
+        kit::app::log(&format!("{}: let go after {} min – put back {}×, \"on top\" set again {}×{mouse}", h.exe, h.since.elapsed().as_secs() / 60, h.put_back, h.top_lost));
         if !self.held.values().any(|o| o.pid == h.pid)
             && let Some(hook) = self.moves.remove(&h.pid)
         {
@@ -426,13 +744,26 @@ impl Watcher {
                     self.list_due.get_or_insert(Instant::now() + LIST_DELAY);
                     self.seen(&w);
                 }
+                if self.held.get(&hwnd).is_some_and(|h| h.hidden) {
+                    self.check(hwnd); // hidden for a while, shown again
+                }
             }
             EVENT_OBJECT_HIDE | EVENT_OBJECT_DESTROY => {
                 if self.listed.contains(&hwnd) {
                     self.list_due.get_or_insert(Instant::now() + LIST_DELAY);
                 }
-                if event == EVENT_OBJECT_DESTROY && self.held.contains_key(&hwnd) {
-                    self.forget(hwnd);
+                if event == EVENT_OBJECT_DESTROY {
+                    self.gone(hwnd);
+                } else if let Some(h) = self.held.get_mut(&hwnd)
+                    && !win::visible(hwnd)
+                {
+                    h.hidden = true;
+                    h.state = GameState::Minimized;
+                    let pid = h.pid;
+                    // Another window of the game is there already: that one from now on.
+                    if let Some(w) = win::windows().into_iter().filter(|w| w.pid == pid).max_by_key(|w| w.area) {
+                        self.seen(&w);
+                    }
                 }
             }
             EVENT_OBJECT_LOCATIONCHANGE => {
@@ -441,15 +772,11 @@ impl Watcher {
                 }
             }
             EVENT_SYSTEM_FOREGROUND => {
-                for other in self.held.keys().copied().collect::<Vec<_>>() {
-                    self.on_top(other, win::is_active(other, hwnd));
-                }
+                self.tops(hwnd);
+                self.top_looks_from_now();
                 if let Some(h) = self.held.get_mut(&hwnd) {
-                    // Clicked into: a game that refused gets another try.
-                    if h.state == GameState::Refused {
-                        h.state = GameState::Held;
-                        h.fixes.clear();
-                    }
+                    // Switched to: a game that refused gets another try.
+                    h.forgive();
                     self.check(hwnd);
                 } else if let Some(w) = win::window(hwnd) {
                     self.seen(&w); // in case its showing was missed
@@ -458,7 +785,7 @@ impl Watcher {
             EVENT_SYSTEM_MINIMIZEEND => {
                 if let Some(h) = self.held.get_mut(&hwnd) {
                     h.state = GameState::Held;
-                    h.fixes.clear();
+                    h.forgive();
                     self.check(hwnd);
                 }
             }
@@ -479,7 +806,7 @@ impl Watcher {
             if let Some(hwnd) = held {
                 self.give_back(hwnd);
                 if has_entry {
-                    self.released.insert(w.pid, exe);
+                    self.released.insert(w.pid, (exe, win::process_start(w.pid)));
                 }
             }
             if self.report.moved.as_ref().is_some_and(|m| key(&m.exe) == key(&w.exe)) {
@@ -496,7 +823,7 @@ impl Watcher {
             Some(hwnd) => {
                 let h = self.held.get_mut(&hwnd).expect("just found");
                 h.target = target;
-                h.fixes.clear();
+                h.forgive();
                 self.put(hwnd);
             }
             None => self.hold(w.hwnd, w.pid, &exe, target, true),
@@ -505,16 +832,29 @@ impl Watcher {
         None
     }
 
+    /// Something to look at regularly: a held game, or whether one given back still runs.
+    fn looks(&self) -> bool {
+        !self.held.is_empty() || !self.released.is_empty()
+    }
+
     /// The time-driven part: the regular look at held games, the mouse.
     pub fn tick(&mut self) {
         let now = Instant::now();
-        if !self.held.is_empty() && now.duration_since(self.last_look) >= LOOK {
+        if self.looks() && now.duration_since(self.last_look) >= LOOK {
             self.last_look = now;
-            let fg = win::foreground();
             for hwnd in self.held.keys().copied().collect::<Vec<_>>() {
                 self.check(hwnd);
-                self.on_top(hwnd, win::is_active(hwnd, fg));
             }
+            self.tops(win::foreground());
+            // "Give the frame back" ends with the game – its next start is a new one.
+            self.released.retain(|pid, (_, start)| start.is_some() && win::process_start(*pid) == *start);
+        }
+        if self.top_looks.iter().any(|t| *t <= now) {
+            self.top_looks.retain(|t| *t > now);
+            self.tops(win::foreground());
+        }
+        if self.staying() && now.duration_since(self.last_edge) >= EDGE_LOOK {
+            self.edge();
         }
         self.mouse();
     }
@@ -540,9 +880,8 @@ impl Watcher {
                 if self.clip != Some((hwnd, r)) {
                     win::fence(Some((r, hwnd)));
                 }
-                if self.clip.is_none_or(|(w, _)| w != hwnd) {
-                    let exe = self.held.get(&hwnd).map_or("", |h| h.exe.as_str());
-                    kit::app::log(&format!("{exe}: the mouse is held in {}×{} at {},{}", r.w, r.h, r.x, r.y));
+                if let Some(h) = self.held.get_mut(&hwnd) {
+                    h.mouse_held = true;
                 }
                 self.clip = Some((hwnd, r));
             }
@@ -564,8 +903,14 @@ impl Watcher {
     pub fn sleep_time(&self) -> Option<Duration> {
         let now = Instant::now();
         let mut until: Vec<Instant> = self.list_due.into_iter().collect();
-        if !self.held.is_empty() {
+        if self.looks() {
             until.push(self.last_look + LOOK);
+        }
+        if !self.held.is_empty() {
+            until.extend(&self.top_looks);
+        }
+        if self.staying() {
+            until.push(self.last_edge + EDGE_LOOK);
         }
         if self.clip.is_some() {
             until.push(self.last_clip + CLIP_LOOK);
@@ -591,7 +936,7 @@ impl Watcher {
             let exe = key(&g.exe);
             let state = if let Some(h) = self.held.values().find(|h| h.exe == exe && !h.by_key) {
                 h.state
-            } else if self.released.values().any(|e| *e == exe) {
+            } else if self.released.values().any(|(e, _)| *e == exe) {
                 GameState::Released
             } else {
                 GameState::NotRunning
@@ -600,6 +945,17 @@ impl Watcher {
         }
         r
     }
+}
+
+/// "2560×1440 at 0,0" – for the log.
+fn at(r: Rect) -> String {
+    format!("{}×{} at {},{}", r.w, r.h, r.x, r.y)
+}
+
+/// Is the mouse at the bottom edge of the screen, below a window that reaches down to it?
+fn at_edge(x: i32, y: i32, window: Rect, screen: Rect) -> bool {
+    let bottom = screen.y + screen.h;
+    window.y + window.h >= bottom && x >= window.x && x < window.x + window.w && y >= bottom - 2 && y < bottom
 }
 
 /// Windows of programs that have no entry yet – one per program, its biggest window.
@@ -689,6 +1045,8 @@ fn round(w: &mut Watcher, limit: Option<Duration>) -> (bool, Vec<i32>) {
         (a, b) => a.or(b),
     };
     let timeout = sleep.map_or(windows_sys::Win32::System::Threading::INFINITE, |d| d.as_millis().min(u32::MAX as u128 - 1) as u32);
+    // Windows also delivers events while this thread waits for a game to answer: those are here already.
+    let timeout = if EVENTS.with(|e| e.borrow().is_empty()) { timeout } else { 0 };
     unsafe { MsgWaitForMultipleObjectsEx(0, std::ptr::null(), timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
     let (mut woken, mut keys) = (false, vec![]);
     let mut msg: MSG = unsafe { std::mem::zeroed() };
@@ -713,7 +1071,7 @@ fn round(w: &mut Watcher, limit: Option<Duration>) -> (bool, Vec<i32>) {
 fn publish(rt: &Runtime<Zones>, w: &mut Watcher, first: bool) {
     let report = w.report();
     let list = w.list();
-    let screen: Rect = win::main_screen();
+    let (screen, taskbar) = (win::main_screen(), win::main_taskbar());
     // Games that were not running a moment ago: "Last played" is now.
     let started: Vec<String> = rt.with(|p, _| {
         report.games.iter().filter(|(exe, state)| **state != GameState::NotRunning && p.report.games.get(*exe).is_none_or(|old| *old == GameState::NotRunning)).map(|(exe, _)| exe.clone()).collect()
@@ -727,9 +1085,10 @@ fn publish(rt: &Runtime<Zones>, w: &mut Watcher, first: bool) {
         });
     }
     let changed = rt.with(|p, _| {
-        let mut changed = first || p.report != report || p.screen != screen;
+        let mut changed = first || p.report != report || p.screen != screen || p.taskbar != taskbar;
         p.report = report;
         p.screen = screen;
+        p.taskbar = taskbar;
         if let Some(list) = list {
             changed |= p.windows != list;
             p.windows = list;
@@ -744,6 +1103,7 @@ fn publish(rt: &Runtime<Zones>, w: &mut Watcher, first: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::win::tests::soon;
 
     fn window(exe: &str, title: &str, area: i64) -> win::Window {
         win::Window { hwnd: area as Hwnd, pid: 1, exe: exe.into(), title: title.into(), area }
@@ -779,7 +1139,7 @@ mod tests {
         let taken: Taken = Arc::default();
         let mut w = Watcher::new(settings, taken.clone());
         w.start();
-        let mut child = std::process::Command::new(&exe).args(["--ignored", "--exact", "watcher::tests::test_window", "--test-threads=1"]).env(CHILD, "1").spawn().unwrap();
+        let mut child = win::tests::quiet(&exe).args(["--ignored", "--exact", "watcher::tests::test_window", "--test-threads=1"]).env(CHILD, "1").spawn().unwrap();
         let run = |w: &mut Watcher, time: Duration, until: &dyn Fn(&Watcher) -> bool| {
             let end = Instant::now() + time;
             while Instant::now() < end && !until(w) {
@@ -827,6 +1187,300 @@ mod tests {
 
     const CHILD: &str = "SCREEN_ZONES_TEST_WINDOW";
 
+    /// A "game" of a second process with a bad habit (`test_window`), watched until `until` holds or `time` is over.
+    struct Bad {
+        w: Watcher,
+        child: std::process::Child,
+        exe: String,
+    }
+
+    impl Bad {
+        fn start(habit: &str) -> Bad {
+            use windows_sys::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
+            unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+            let exe = std::env::current_exe().unwrap();
+            let name = exe.file_name().unwrap().to_string_lossy().to_string();
+            let game = Game { name: "Test".into(), exe: name.clone(), zone: Zone::Right, ..Game::default() };
+            let mut w = Watcher::new(Settings { games: vec![game], ..Settings::default() }, Taken::default());
+            w.start();
+            let child = win::tests::quiet(&exe).args(["--ignored", "--exact", "watcher::tests::test_window", "--test-threads=1"]).env(CHILD, habit).spawn().unwrap();
+            Bad { w, child, exe: name.to_lowercase() }
+        }
+
+        fn run(&mut self, secs: f32, until: impl Fn(&Bad) -> bool) -> bool {
+            let end = Instant::now() + Duration::from_secs_f32(secs);
+            while Instant::now() < end {
+                if until(self) {
+                    return true;
+                }
+                round(&mut self.w, Some(Duration::from_millis(50)));
+                self.w.tick();
+            }
+            until(self)
+        }
+
+        fn state(&self) -> GameState {
+            self.w.report().games[&self.exe]
+        }
+
+        fn title(&self) -> String {
+            self.w.held.keys().next().map_or(String::new(), |w| win::title(*w))
+        }
+
+        fn in_zone(&self) -> bool {
+            self.w.held.iter().any(|(w, h)| win::fits(*w, h.target.zone.rect(win::screen_of(*w), &h.target.custom), true))
+        }
+    }
+
+    impl Drop for Bad {
+        fn drop(&mut self) {
+            self.w.stop();
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    /// The splash screen comes first and is still there when the real window opens; it is not the game.
+    #[test]
+    #[ignore]
+    fn the_game_after_its_splash_screen() {
+        let mut b = Bad::start("splash");
+        assert!(b.run(5.0, |b| b.title() == "splash"), "the first window is taken");
+        assert!(b.run(3.0, |b| b.title() == "game" && b.in_zone()), "then the real one, though the first is still open");
+        assert_eq!(b.w.held.len(), 1);
+    }
+
+    /// The first window is only hidden (not much smaller than the real one, so only that tells).
+    #[test]
+    #[ignore]
+    fn the_game_after_a_hidden_window() {
+        let mut b = Bad::start("hide");
+        assert!(b.run(5.0, |b| b.title() == "first"));
+        assert!(b.run(4.0, |b| b.title() == "game" && b.in_zone()));
+        // Closed while the program goes on: "Give the frame back" ends with the program, not with the window.
+        let exe = b.exe.clone();
+        b.w.orders(vec![Order::Release(exe)]);
+        assert_eq!(b.state(), GameState::Released);
+        b.run(1.5, |_| false);
+        assert_eq!(b.state(), GameState::Released, "it still runs");
+        b.child.kill().unwrap();
+        b.child.wait().unwrap();
+        assert!(b.run(3.0, |b| b.state() == GameState::NotRunning), "ended: nothing to put back any more");
+    }
+
+    /// The game hides its window for a while and has another one: that one is taken only until the first is back.
+    #[test]
+    #[ignore]
+    fn the_game_comes_back_after_hiding() {
+        let mut b = Bad::start("return");
+        assert!(b.run(5.0, |b| b.title() == "first"));
+        assert!(b.run(4.0, |b| b.title() == "game"));
+        assert!(b.run(4.0, |b| b.title() == "first" && b.in_zone()));
+    }
+
+    /// The game does not answer for a while: nothing waits for it, and what it was before is not forgotten.
+    #[test]
+    #[ignore]
+    fn a_game_that_freezes() {
+        let mut b = Bad::start("freeze");
+        assert!(b.run(5.0, |b| b.in_zone()));
+        let hwnd = *b.w.held.keys().next().unwrap();
+        assert!(b.run(5.0, |_| win::hung(hwnd)), "frozen – noticed long before Windows says so");
+        let exe = b.exe.clone();
+        let start = Instant::now();
+        b.w.orders(vec![Order::Release(exe.clone())]);
+        assert!(start.elapsed() < Duration::from_millis(1600), "{:?}", start.elapsed());
+        // Wanted back while it still hangs: it is frameless at this moment, but that is not how it was.
+        b.w.orders(vec![Order::Retake(exe)]);
+        assert_eq!(b.w.held.len(), 1);
+        assert!(b.run(6.0, |b| !win::hung(hwnd) && b.in_zone()), "it answers again");
+        b.run(1.2, |_| false);
+        assert!(b.in_zone());
+        b.w.stop();
+        assert_ne!(win::styles(hwnd).0 & WS_CAPTION, 0, "its frame");
+        assert_eq!(win::window_rect(hwnd), Some(Rect::new(200, 200, 900, 600)), "and its place");
+    }
+
+    /// Refuses the size while it loads: given up after the quick tries, put into its zone by a later one.
+    #[test]
+    #[ignore]
+    fn a_game_that_refuses_while_loading() {
+        let mut b = Bad::start("refuse");
+        assert!(b.run(5.0, |b| b.state() == GameState::Refused), "given up for now");
+        assert!(b.run(9.0, |b| b.state() == GameState::Held && b.in_zone()), "a later try works");
+    }
+
+    /// Refuses for good: two more tries, then it is left alone – no fight every few seconds.
+    #[test]
+    #[ignore]
+    fn a_game_that_never_takes_the_size() {
+        let mut b = Bad::start("never");
+        assert!(b.run(5.0, |b| b.state() == GameState::Refused));
+        let quick = b.w.held.values().next().unwrap().put_back;
+        assert_eq!(quick, FIXES as u32);
+        // As if the waiting time of both later tries were over, again and again.
+        for _ in 0..5 {
+            for h in b.w.held.values_mut() {
+                h.refused = h.refused.map(|(last, tries)| (last - Duration::from_secs(16), tries));
+            }
+            b.run(1.3, |_| false);
+        }
+        assert_eq!(b.w.held.values().next().unwrap().put_back, quick + RETRY.len() as u32);
+        assert_eq!(b.state(), GameState::Refused);
+    }
+
+    /// "Stay in front" with hidden windows of this test: `tops` is told which window is active, nothing is activated.
+    #[test]
+    fn a_game_stays_in_front_while_one_works_beside_it() {
+        let mut w = Watcher::new(Settings { stay_in_front: true, ..Settings::default() }, Taken::default());
+        let (game, other) = (win::tests::hidden_window(), win::tests::clear_window(0));
+        w.hold(game, 7, "game.exe", Target { zone: Zone::LeftHalf, custom: Custom::default(), borderless: true, on_top: true, mouse: false }, false);
+        let g = win::window_rect(game).unwrap();
+        let place = |x: i32| win::tests::move_to(other, x, g.y + 100);
+        // `active` is the active window: right away or with one of the next looks, `game` is in front or not.
+        let looks = |w: &mut Watcher, active: Hwnd, top: bool| soon(|| w.tops(active), || win::topmost(game) == top);
+        place(g.x + g.w + 50);
+        assert!(looks(&mut w, other, false), "never active so far: it does not jump to the front");
+        assert!(looks(&mut w, game, true) && !w.staying(), "active: in front as ever, no look at the mouse");
+        assert!(looks(&mut w, other, true) && w.staying(), "a window beside it is active");
+        assert!(looks(&mut w, 0, true), "Windows is just switching");
+        // The taskbar fetched with the mouse, and let go again.
+        w.fetched = Some(Fetched { hwnd: game, used: Instant::now() });
+        assert!(looks(&mut w, other, false) && w.staying());
+        w.fetched = None;
+        assert!(looks(&mut w, other, true));
+        // A window over the game: that one is in front, and stays so when one goes on beside the game.
+        place(g.x + 100);
+        win::tests::raise(other);
+        assert!(soon(|| w.tops(other), || !win::topmost(game) && win::in_front(other, game)));
+        place(g.x + g.w + 50);
+        assert!(looks(&mut w, other, false) && !w.held[&game].kept, "until the game is active again");
+        // The switcher took "on top" away first, then a window over the game is chosen: not covered by the game.
+        assert!(looks(&mut w, game, true));
+        place(g.x + 100);
+        win::tests::raise(other);
+        win::set_topmost(game, false);
+        w.held.get_mut(&game).unwrap().on_top_now = false;
+        assert!(soon(|| w.tops(other), || !win::topmost(game) && win::in_front(other, game)));
+        // Windows loses the order right after: the next look puts it right.
+        win::set_topmost(game, true);
+        assert!(soon(|| w.tops(other), || !win::topmost(game) && win::in_front(other, game)));
+        // Something "on top" itself opens over it (a screenshot tool): only for a moment.
+        assert!(looks(&mut w, game, true));
+        assert!(soon(|| win::set_topmost(other, true), || win::topmost(other)));
+        assert!(looks(&mut w, other, false) && w.held[&game].kept);
+        assert!(soon(|| win::set_topmost(other, false), || !win::topmost(other)));
+        place(g.x + g.w + 50);
+        assert!(looks(&mut w, other, true));
+        // The menu of a tray icon: its program makes a hidden window the active one, wherever that lies.
+        let tray = win::tests::hidden_window();
+        win::tests::move_to(tray, g.x, g.y);
+        assert!(looks(&mut w, tray, false) && w.held[&game].kept);
+        assert!(looks(&mut w, other, true), "and in front again after it");
+        // A dialog beside the game, its program over the game: chosen over the game all the same.
+        let dialog = win::tests::clear_window(other);
+        win::tests::move_to(dialog, g.x + g.w + 50, g.y);
+        place(g.x + 100);
+        assert!(soon(|| w.tops(dialog), || !win::topmost(game) && win::in_front(other, game)));
+        // A window that stays "on top" over the game: the game does not cover it when one goes on beside.
+        place(g.x + g.w + 50);
+        assert!(looks(&mut w, game, true));
+        let video = win::tests::clear_window(0);
+        win::tests::move_to(video, g.x + 100, g.y);
+        assert!(soon(|| win::set_topmost(video, true), || win::topmost(video)));
+        assert!(looks(&mut w, video, false) && w.held[&game].kept);
+        assert!(looks(&mut w, other, false) && !w.held[&game].kept);
+        win::set_topmost(video, false);
+        // Two held games beside each other: the taskbar is fetched as a whole.
+        let citrix = win::tests::clear_window(0);
+        w.hold(citrix, 8, "citrix.exe", Target { zone: Zone::RightHalf, custom: Custom::default(), borderless: true, on_top: true, mouse: false }, false);
+        assert!(looks(&mut w, game, true));
+        assert!(soon(|| w.tops(citrix), || win::topmost(game) && win::topmost(citrix)), "both in front");
+        w.fetched = Some(Fetched { hwnd: game, used: Instant::now() });
+        assert!(soon(|| w.tops(citrix), || !win::topmost(game) && !win::topmost(citrix)));
+        assert!(looks(&mut w, game, true), "clicked into: back at once");
+        w.fetched = None;
+        assert!(soon(|| w.tops(citrix), || win::topmost(game) && win::topmost(citrix)));
+        // Switched off: as before, only while it is active.
+        w.settings.stay_in_front = false;
+        assert!(looks(&mut w, other, false) && !w.staying());
+        w.stop();
+        for w in [game, tray, dialog, video, citrix, other] {
+            unsafe { DestroyWindow(w as _) };
+        }
+    }
+
+    /// What Screen Zones did not change it leaves alone: a program's own "on top" with the switch off, and the order of a
+    /// game that opens in front of the active window without becoming active.
+    #[test]
+    fn the_order_of_others_is_left_alone() {
+        let target = |on_top| Target { zone: Zone::LeftHalf, custom: Custom::default(), borderless: true, on_top, mouse: false };
+        let (game, launcher) = (win::tests::hidden_window(), win::tests::clear_window(0));
+        let mut w = Watcher::new(Settings { stay_in_front: true, ..Settings::default() }, Taken::default());
+        assert!(soon(|| win::tests::raise(game), || win::in_front(game, launcher)));
+        w.hold(game, 7, "game.exe", target(true), false);
+        let g = win::window_rect(game).unwrap();
+        win::tests::move_to(launcher, g.x + 100, g.y + 100);
+        for _ in 0..5 {
+            w.tops(launcher);
+        }
+        assert!(win::in_front(game, launcher), "not pushed behind the launcher");
+        w.stop();
+        // Its own "on top", the switch off.
+        assert!(soon(|| win::set_topmost(game, true), || win::topmost(game)));
+        w.hold(game, 7, "game.exe", target(false), false);
+        for active in [launcher, game, launcher, 0] {
+            w.tops(active);
+            assert!(win::topmost(game));
+        }
+        w.stop();
+        unsafe {
+            DestroyWindow(game as _);
+            DestroyWindow(launcher as _);
+        }
+    }
+
+    #[test]
+    fn who_is_in_front() {
+        let mut kept = false;
+        assert!(!front(&mut kept, Active::Beside, true, false), "never active");
+        assert!(front(&mut kept, Active::Game, false, false) && kept);
+        assert!(front(&mut kept, Active::Beside, true, false) && !front(&mut kept, Active::Beside, false, false));
+        assert!(!front(&mut kept, Active::Beside, true, true), "the taskbar is fetched");
+        assert!(!front(&mut kept, Active::Shell, true, false) && kept, "the Start menu, for a moment");
+        assert!(!front(&mut kept, Active::Over(1), true, false) && !kept);
+        assert!(!front(&mut kept, Active::Game, true, true) && kept, "fetched below the game beside it");
+    }
+
+    #[test]
+    fn the_edge_below_the_game() {
+        let (screen, left) = (Rect::new(0, 0, 5120, 1440), Rect::new(0, 0, 2560, 1440));
+        assert!(at_edge(100, 1439, left, screen) && at_edge(2559, 1438, left, screen));
+        assert!(!at_edge(100, 1437, left, screen), "a little above");
+        assert!(!at_edge(2560, 1439, left, screen), "beside the game the taskbar is free anyway");
+        assert!(!at_edge(100, 1439, Rect::new(0, 0, 2560, 1300), screen), "does not reach down to it");
+        // A second screen left of the main one.
+        let (screen, game) = (Rect::new(-1920, 100, 1920, 1080), Rect::new(-1920, 100, 960, 1080));
+        assert!(at_edge(-1900, 1179, game, screen) && !at_edge(100, 1179, game, screen));
+    }
+
+    /// Moved with a key, then kept as a game: the window follows its new entry.
+    #[test]
+    fn a_window_moved_by_key_joins_its_entry() {
+        let mut w = Watcher::new(Settings::default(), Taken::default());
+        let hwnd = win::tests::hidden_window();
+        w.hold(hwnd, 7, "game.exe", Target { zone: Zone::Left, custom: Custom::default(), borderless: true, on_top: false, mouse: false }, true);
+        w.settings(Settings::default());
+        assert_eq!(w.held.len(), 1, "without an entry it stays as it is");
+        let game = Game { exe: "Game.exe".into(), zone: Zone::Right, on_top: false, ..Game::default() };
+        w.settings(Settings { games: vec![game.clone()], ..Settings::default() });
+        assert_eq!(w.report().games.get("game.exe"), Some(&GameState::Held));
+        assert!(win::fits(hwnd, Zone::Right.rect(win::screen_of(hwnd), &Custom::default()), true));
+        w.settings(Settings { games: vec![Game { enabled: false, ..game }], ..Settings::default() });
+        assert!(w.held.is_empty(), "switched off: given back");
+        unsafe { DestroyWindow(hwnd as _) };
+    }
+
     /// The "game" of the test above – does nothing unless started by it.
     #[test]
     #[ignore]
@@ -834,23 +1488,64 @@ mod tests {
         use windows_sys::Win32::Graphics::Gdi::{GetStockObject, HBRUSH, WHITE_BRUSH};
         use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
         use windows_sys::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
-        if std::env::var_os(CHILD).is_none() {
-            return;
+        let Ok(habit) = std::env::var(CHILD) else { return };
+        /// "refuse" and "never": every size but its own is undone at once ("refuse" only while loading).
+        unsafe extern "system" fn stubborn(hwnd: windows_sys::Win32::Foundation::HWND, msg: u32, wp: usize, lp: isize) -> isize {
+            static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+            let loading = START.get_or_init(Instant::now).elapsed() < Duration::from_secs(4) || std::env::var(CHILD).is_ok_and(|h| h == "never");
+            unsafe {
+                if msg == WM_TIMER && loading {
+                    let mut r: windows_sys::Win32::Foundation::RECT = std::mem::zeroed();
+                    GetWindowRect(hwnd, &mut r);
+                    if r.right - r.left != 900 {
+                        SetWindowPos(hwnd, std::ptr::null_mut(), 200, 200, 900, 600, SWP_NOZORDER | SWP_NOACTIVATE);
+                    }
+                }
+                DefWindowProcW(hwnd, msg, wp, lp)
+            }
         }
         unsafe {
             SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             let class: Vec<u16> = "ScreenZonesTestGame\0".encode_utf16().collect();
-            let wc = WNDCLASSW { lpfnWndProc: Some(DefWindowProcW), hInstance: GetModuleHandleW(std::ptr::null()), lpszClassName: class.as_ptr(), hbrBackground: GetStockObject(WHITE_BRUSH) as HBRUSH, ..std::mem::zeroed() };
+            let wc = WNDCLASSW { lpfnWndProc: Some(stubborn), hInstance: GetModuleHandleW(std::ptr::null()), lpszClassName: class.as_ptr(), hbrBackground: GetStockObject(WHITE_BRUSH) as HBRUSH, ..std::mem::zeroed() };
             RegisterClassW(&wc);
-            let title: Vec<u16> = "Screen Zones test game\0".encode_utf16().collect();
             // Layered and fully transparent: invisible, and every click goes through to what lies below.
             let ex = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE;
-            let hwnd = CreateWindowExW(ex, class.as_ptr(), title.as_ptr(), WS_OVERLAPPEDWINDOW, 200, 200, 900, 600, std::ptr::null_mut(), std::ptr::null_mut(), wc.hInstance, std::ptr::null());
-            SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA);
-            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-            let end = Instant::now() + Duration::from_secs(20);
+            let open = |title: &str, w: i32, h: i32| {
+                let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
+                let hwnd = CreateWindowExW(ex, class.as_ptr(), title.as_ptr(), WS_OVERLAPPEDWINDOW, 200, 200, w, h, std::ptr::null_mut(), std::ptr::null_mut(), wc.hInstance, std::ptr::null());
+                SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA);
+                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                hwnd
+            };
+            let first = match habit.as_str() {
+                "splash" => open("splash", 400, 300),
+                "hide" | "return" => open("first", 900, 600),
+                _ => open("Screen Zones test game", 900, 600),
+            };
+            if matches!(habit.as_str(), "refuse" | "never") {
+                SetTimer(first, 1, 20, None);
+            }
+            let start = Instant::now();
+            let end = start + Duration::from_secs(20);
+            let (mut second, mut hidden) = (false, false);
             let mut msg: MSG = std::mem::zeroed();
             while Instant::now() < end {
+                if !second && matches!(habit.as_str(), "splash" | "hide" | "return") && start.elapsed() > Duration::from_millis(1000) {
+                    second = true;
+                    open("game", 900, 600);
+                }
+                if habit == "freeze" && !second && start.elapsed() > Duration::from_millis(2500) {
+                    second = true;
+                    std::thread::sleep(Duration::from_millis(4500));
+                }
+                if habit == "return" && hidden && start.elapsed() > Duration::from_millis(3200) && IsWindowVisible(first) == 0 {
+                    ShowWindow(first, SW_SHOWNOACTIVATE);
+                }
+                if !hidden && matches!(habit.as_str(), "hide" | "return") && start.elapsed() > Duration::from_millis(1800) {
+                    hidden = true;
+                    ShowWindow(first, SW_HIDE);
+                }
                 while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
                     DispatchMessageW(&msg);
                 }
@@ -930,7 +1625,7 @@ mod tests {
         // Release, then the zone chosen anew: wanted back.
         let game = Game { exe: "Game.exe".into(), ..Game::default() };
         w.settings(Settings { games: vec![game.clone()], ..Settings::default() });
-        w.released.insert(7, "game.exe".into());
+        w.released.insert(7, ("game.exe".into(), None));
         assert_eq!(w.report().games.get("game.exe"), Some(&GameState::Released));
         w.settings(Settings { games: vec![Game { zone: Zone::Left, ..game }], ..Settings::default() });
         assert!(w.released.is_empty());

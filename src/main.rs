@@ -102,6 +102,8 @@ pub struct Settings {
     /// The keys to move the active window (opt-in: they are global and could be in use elsewhere).
     pub hotkeys: bool,
     pub keys: KeySet,
+    /// "Stay in front": a game stays in front of the taskbar while one works in a window beside it (opt-in).
+    pub stay_in_front: bool,
 }
 
 /// What a button asks the worker to do – only the worker touches windows while it runs.
@@ -380,6 +382,10 @@ impl Program for Zones {
                 });
             }
         });
+        p.section(t!("page.beside"), |p| {
+            p.switch(t!("page.beside.switch"), "stay_in_front");
+            p.text(t!("page.beside.text"));
+        });
         p.section_closed(t!("page.keys"), |p| {
             p.switch(t!("page.keys.switch"), "hotkeys");
             // A combination found taken gets a thin red frame – so another one can be chosen at a glance.
@@ -416,10 +422,19 @@ impl Program for Zones {
             return Status::default();
         }
         let games = &self.settings.games;
-        let with = |state: GameState| -> Vec<&str> { games.iter().filter(|g| g.enabled && self.state(g) == state).map(|g| g.name.as_str()).collect() };
-        let held = [with(GameState::Held), with(GameState::Minimized), with(GameState::Refused), with(GameState::Denied)].concat();
-        let text = if !held.is_empty() {
-            t!("status.held", games = held.join(", "))
+        let with = |state: GameState| -> Vec<String> { games.iter().filter(|g| g.enabled && self.state(g) == state).map(title).collect() };
+        // What needs a look first: the tray cuts a long line off at its end.
+        let parts: Vec<String> = [
+            ("status.denied", with(GameState::Denied)),
+            ("status.refused", with(GameState::Refused)),
+            ("status.held", [with(GameState::Held), with(GameState::Minimized)].concat()),
+        ]
+        .into_iter()
+        .filter(|(_, names)| !names.is_empty())
+        .map(|(id, names)| t!(id, games = names.join(", ")))
+        .collect();
+        let text = if !parts.is_empty() {
+            parts.join(" · ")
         } else if games.is_empty() {
             t!("status.no_games")
         } else {
@@ -491,9 +506,8 @@ impl Program for Zones {
 
     /// Quitting gives every window back – also while the worker is busy elsewhere.
     fn shutdown(&mut self) {
-        for (hwnd, original) in self.taken.lock().unwrap_or_else(|e| e.into_inner()).drain() {
-            win::give_back(hwnd, &original);
-        }
+        let taken: Vec<_> = self.taken.lock().unwrap_or_else(|e| e.into_inner()).drain().collect();
+        win::give_back_all(taken);
     }
 }
 
@@ -565,9 +579,11 @@ mod tests {
         assert!(page(&z, &s).contains("retake:Rayman Legends.exe"));
         z.report.games.insert("rayman legends.exe".into(), GameState::Denied);
         assert_eq!(z.status(true).state, Health::Bad);
+        assert_eq!(z.status(true).text, "Started as administrator: Rayman Legends", "not \"Holding\"");
         assert!(page(&z, &s).contains(r#""group":"problem""#));
         z.report.games.insert("rayman legends.exe".into(), GameState::Refused);
         assert_eq!(z.status(true).state, Health::Warn);
+        assert_eq!(z.status(true).text, "Does not take the size: Rayman Legends");
         let off = Settings { games: vec![Game { enabled: false, last: 50, ..rayman() }], ..Settings::default() };
         let text = page(&z, &off);
         assert!(text.contains(r#""group":"off""#) && text.contains(r#""order":{"last":-50.0}"#));
@@ -656,7 +672,7 @@ mod tests {
         let citrix = Game { name: "Citrix".into(), exe: "Citrix.exe".into(), zone: Zone::RightHalf, last: 100, ..Game::default() };
         let ac = Game { name: "AC".into(), exe: "AC.exe".into(), zone: Zone::LeftHalf, mouse: true, last: 50, ..Game::default() };
         let other = Game { name: "Other".into(), exe: "Other.exe".into(), zone: Zone::Left, ..Game::default() };
-        let s = Settings { games: vec![citrix, ac, other], hotkeys: true, keys: KeySet::CtrlAlt };
+        let s = Settings { games: vec![citrix, ac, other], hotkeys: true, keys: KeySet::CtrlAlt, ..Settings::default() };
         z.applied(&s);
         z.report.games.insert("citrix.exe".into(), GameState::Held);
         let tiles = z.tiles(&s, 1000);
