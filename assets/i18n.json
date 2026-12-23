@@ -1,16 +1,12 @@
 {
-  "page.status": { "de": "Status", "en": "Status" },
   "page.stopped": {
-    "de": "Gestoppt – Fenster werden gerade nicht gesetzt. „Start“ oben schaltet es ein; mit „Mit Windows starten“ läuft es immer im Hintergrund.",
-    "en": "Stopped – no windows are being placed right now. “Start” above switches it on; with “Start with Windows” it always runs in the background."
+    "de": "Gerade wird kein Fenster gesetzt – „Starten“ schaltet das ein.",
+    "en": "No window is being placed right now – “Start” switches that on."
   },
   "status.held": { "de": "Hält: {games}", "en": "Holding: {games}" },
   "status.refused": { "de": "Nimmt die Größe nicht an: {games}", "en": "Does not take the size: {games}" },
   "status.denied": { "de": "Als Administrator gestartet: {games}", "en": "Started as administrator: {games}" },
-  "status.no_games": {
-    "de": "Läuft – noch kein Spiel eingetragen (oben „+ Spiel hinzufügen“)",
-    "en": "Running – No game entered yet (“+ Add a game” above)"
-  },
+  "status.no_games": { "de": "Noch kein Spiel eingetragen", "en": "No game entered yet" },
   "status.ready": { "de": "Bereit – keins deiner Spiele läuft", "en": "Ready – none of your games is running" },
 
   "game.off": { "de": "Ausgeschaltet – das Spiel wird in Ruhe gelassen.", "en": "Switched off – the game is left alone." },
@@ -33,6 +29,10 @@
   "game.release": { "de": "Rahmen zurückgeben", "en": "Give the frame back" },
   "game.retake": { "de": "Wieder einsetzen", "en": "Put it back" },
   "game.remove": { "de": "Entfernen", "en": "Remove" },
+  "game.remove.ask": {
+    "de": "Der Eintrag „{game}“ und seine Einstellungen werden gelöscht. Ist das Fenster gerade in seiner Zone, bekommt es seinen Rahmen und seinen alten Platz zurück. Das Spiel selbst bleibt, wie es ist.",
+    "en": "The entry “{game}” and its settings are deleted. If its window is in its zone right now, it gets its frame and its old place back. The game itself stays as it is."
+  },
   "game.set_in_game": {
     "de": "Einmal im Spiel einstellen: Fenstermodus mit {w}×{h} (auf dem Hauptbildschirm).",
     "en": "Set once in the game: windowed mode at {w}×{h} (on the main screen)."
@@ -45,12 +45,15 @@
     "en": "Keep the mouse in the window while the game is active – Alt+Tab and the Windows key let it go"
   },
 
-  "page.add": { "de": "Spiel hinzufügen", "en": "Add a game" },
   "page.add.text": {
     "de": "Spiel starten (im Fenstermodus), dann hier anklicken. Die Liste zeigt jedes offene Programm, das noch keinen Eintrag hat. Ab dann landet es bei jedem Start von selbst in seiner Zone.",
     "en": "Start the game (in windowed mode), then click it here. The list shows every open program that has no entry yet. From then on it lands in its zone by itself at every start."
   },
   "page.add.none": { "de": "Gerade ist kein passendes Fenster offen.", "en": "No suitable window is open right now." },
+  "page.add.stopped": {
+    "de": "„Liste aktualisieren“ zeigt die offenen Programme.",
+    "en": "“Refresh the list” shows the open programs."
+  },
   "page.add.window": { "de": "+ {title}  ({exe})", "en": "+ {title}  ({exe})" },
   "page.add.refresh": { "de": "Liste aktualisieren", "en": "Refresh the list" },
 
@@ -76,20 +79,21 @@
     "en": "Already used by another program or by Windows: {keys} – they do nothing here."
   },
   "page.keys.choose_other": {
-    "de": "Oben eine andere Tastenkombination wählen – rot umrandet ist jede, bei der eine Taste schon vergeben ist.",
-    "en": "Choose another combination above – each one where a key is already in use has a red frame."
+    "de": "Wähle bei „Tasten“ eine andere Kombination – rot umrandet ist jede, bei der eine Taste schon vergeben ist.",
+    "en": "Choose another combination at “Keys” – each one where a key is already in use has a red frame."
   },
   "page.keys.moved": { "de": "Per Taste gesetzt: {title} ({exe}) → {zone}", "en": "Placed with a key: {title} ({exe}) → {zone}" },
   "page.keys.keep": { "de": "Als Spiel eintragen", "en": "Keep it as a game" },
 
   "page.guide": { "de": "Gut zu wissen", "en": "Good to know" },
   "page.guide.text": {
-    "de": "Dein Hauptbildschirm hat {sw}×{sh}. Die Zonen 16:9 sind darauf {w169}×{h169} groß, 21:9 Mitte {w219}×{h219}, die Hälften je die halbe Breite. Ein Spiel liegt auf dem Bildschirm, auf dem sein Fenster aufgeht.\n\n•  Im Spiel Fenstermodus einstellen (nicht Vollbild) und als Auflösung die Größe der Zone – das Programm vergrößert das Bild nicht, das Spiel zeichnet in der Größe seines Fensters.\n•  Daneben bleibt der Desktop sichtbar und benutzbar. Solange das Spiel aktiv ist, liegt es vor der Taskleiste; ein Klick daneben nimmt das zurück (außer „Spiel bleibt vor der Taskleiste“ ist eingeschaltet).\n•  Bringt das Spiel seinen Rahmen zurück (z. B. nach dem Ändern der Optionen), wird er wieder entfernt.\n•  Stopp, Beenden, Entfernen oder Ausschalten eines Eintrags geben dem Fenster seinen Rahmen und seinen alten Platz zurück.\n•  Es werden nur die normalen Fensterfunktionen von Windows benutzt, in das Spiel wird nichts eingeschleust – dieselbe Technik wie bei Borderless Gaming. Bei Spielen mit Kernel-Anti-Cheat gibt es trotzdem keine Garantie.\n•  Spiele, die mit Administratorrechten laufen, kann ein normales Programm nicht verändern – der Eintrag sagt es dann.",
-    "en": "Your main screen is {sw}×{sh}. On it the 16:9 zones are {w169}×{h169}, 21:9 middle {w219}×{h219}, the halves half the width each. A game lies on the screen its window opens on.\n\n•  Set windowed mode in the game (not fullscreen) and the zone's size as its resolution – the program does not scale the picture, the game draws at the size of its window.\n•  The desktop next to it stays visible and usable. While the game is active it lies in front of the taskbar; a click elsewhere takes that back (unless “The game stays in front of the taskbar” is switched on).\n•  If the game brings its frame back (e.g. after changing its options), it is removed again.\n•  Stop, Quit, removing or switching off an entry give the window its frame and its old place back.\n•  Only the normal window functions of Windows are used, nothing is injected into the game – the same technique as Borderless Gaming. For games with kernel anti-cheat there is still no guarantee.\n•  Games that run with administrator rights cannot be changed by a normal program – the entry then says so."
+    "de": "Dein Hauptbildschirm hat {sw}×{sh}. Die Zonen 16:9 sind darauf {w169}×{h169} groß, 21:9 Mitte {w219}×{h219}, die Hälften je die halbe Breite. Ein Spiel liegt auf dem Bildschirm, auf dem sein Fenster aufgeht.\n\n•  Im Spiel Fenstermodus einstellen (nicht Vollbild) und als Auflösung die Größe der Zone – das Programm vergrößert das Bild nicht, das Spiel zeichnet in der Größe seines Fensters.\n•  Daneben bleibt der Desktop sichtbar und benutzbar. Solange das Spiel aktiv ist, liegt es vor der Taskleiste; ein Klick daneben nimmt das zurück (außer „Spiel bleibt vor der Taskleiste“ ist eingeschaltet).\n•  Bringt das Spiel seinen Rahmen zurück (z. B. nach dem Ändern der Optionen), wird er wieder entfernt.\n•  „Stoppen“, „Beenden“ und das Entfernen oder Ausschalten eines Eintrags geben dem Fenster seinen Rahmen und seinen alten Platz zurück.\n•  Es werden nur die normalen Fensterfunktionen von Windows benutzt, in das Spiel wird nichts eingeschleust – dieselbe Technik wie bei Borderless Gaming. Bei Spielen mit Kernel-Anti-Cheat gibt es trotzdem keine Garantie.\n•  Spiele, die mit Administratorrechten laufen, kann ein normales Programm nicht verändern – der Eintrag sagt es dann.",
+    "en": "Your main screen is {sw}×{sh}. On it the 16:9 zones are {w169}×{h169}, 21:9 middle {w219}×{h219}, the halves half the width each. A game lies on the screen its window opens on.\n\n•  Set windowed mode in the game (not fullscreen) and the zone's size as its resolution – the program does not scale the picture, the game draws at the size of its window.\n•  The desktop next to it stays visible and usable. While the game is active it lies in front of the taskbar; a click elsewhere takes that back (unless “The game stays in front of the taskbar” is switched on).\n•  If the game brings its frame back (e.g. after changing its options), it is removed again.\n•  “Stop”, “Quit” and removing or switching off an entry give the window its frame and its old place back.\n•  Only the normal window functions of Windows are used, nothing is injected into the game – the same technique as Borderless Gaming. For games with kernel anti-cheat there is still no guarantee.\n•  Games that run with administrator rights cannot be changed by a normal program – the entry then says so."
   },
-  "page.advanced": { "de": "Erweitert", "en": "Advanced" },
-  "page.open_log": { "de": "Protokoll öffnen", "en": "Open the log" },
-  "page.open_settings": { "de": "Einstellungsdatei öffnen", "en": "Open the settings file" },
+  "page.guide.pc": {
+    "de": "Was dieses Programm an deinem PC tut:\n\n•  Es braucht keine Administratorrechte, keinen Treiber und keinen Dienst.\n•  Es ändert Rahmen, Größe und Platz der Fenster, die du eingetragen hast oder mit den Tasten verschiebst. „Stoppen“ und „Beenden“ machen das rückgängig.\n•  Nur wenn du es einschaltest: Es hält die Maus im Fenster eines Spiels, belegt Tastenkombinationen oder startet mit Windows.\n•  Ins Internet geht das Programm nur, wenn du nach Updates suchst (GitHub).\n•  Einstellungen und Protokoll liegen im Ordner „data“ neben dem Programm. Im Protokoll stehen Programmnamen und Fenstergrößen, keine Fenstertitel.",
+    "en": "What this program does to your PC:\n\n•  It needs no administrator rights, no driver and no service.\n•  It changes the frame, size and place of the windows you have entered or move with the keys. “Stop” and “Quit” undo that.\n•  Only if you switch it on: it keeps the mouse in a game's window, uses key combinations, or starts with Windows.\n•  The program goes online only when you check for updates (GitHub).\n•  Settings and log are in the folder “data” next to the program. The log holds program names and window sizes, no window titles."
+  },
 
   "toast.already": { "de": "{exe} ist schon eingetragen.", "en": "{exe} is already entered." },
   "toast.added": { "de": "Eingetragen: {game}", "en": "Added: {game}" },
@@ -122,8 +126,8 @@
   "page.sort.last": { "de": "Zuletzt gespielt", "en": "Last played" },
   "page.add.button": { "de": "+ Spiel hinzufügen", "en": "+ Add a game" },
   "page.empty": {
-    "de": "Noch kein Spiel eingetragen. Spiel im Fenstermodus starten, dann oben „+ Spiel hinzufügen“.",
-    "en": "No game entered yet. Start a game in windowed mode, then “+ Add a game” above."
+    "de": "Noch kein Spiel eingetragen. Spiel im Fenstermodus starten, dann „+ Spiel hinzufügen“ drücken.",
+    "en": "No game entered yet. Start a game in windowed mode, then press “+ Add a game”."
   },
   "game.running_note": { "de": "läuft", "en": "running" },
   "game.rename_hint": {
@@ -159,11 +163,11 @@
   "tile.keys": { "de": "Tasten", "en": "Keys" },
   "tile.keys.off": { "de": "Aus", "en": "Off" },
   "tile.keys.text": { "de": "← ↓ → Zone · ↑ Rahmen zurück", "en": "← ↓ → zone · ↑ frame back" },
-  "tile.keys.switch_on": { "de": "Unten unter „Tasten“ einschalten", "en": "Switch them on under “Keys” below" },
+  "tile.keys.switch_on": { "de": "Einschalten bei „Tasten“", "en": "Switch them on at “Keys”" },
   "tile.keys.taken": { "de": "Belegt: {keys}", "en": "Taken: {keys}" },
   "tile.keys.hint": {
-    "de": "Die Tasten wirken auf das aktive Fenster, auch ohne Eintrag. Einstellbar unten unter „Tasten“.",
-    "en": "The keys act on the active window, also without an entry. They are set under “Keys” below."
+    "de": "Die Tasten wirken auf das aktive Fenster, auch ohne Eintrag. Einstellen kannst du sie bei „Tasten“.",
+    "en": "The keys act on the active window, also without an entry. You set them at “Keys”."
   },
 
   "screen.caption": { "de": "Hauptbildschirm · {w}×{h}", "en": "Main screen · {w}×{h}" },
@@ -173,8 +177,8 @@
   "screen.held.on_top": { "de": "gehalten · {w}×{h} · vor der Taskleiste", "en": "held · {w}×{h} · in front of the taskbar" },
   "screen.chosen": { "de": "{game} → {zone}", "en": "{game} → {zone}" },
   "screen.hint": {
-    "de": "Dein Hauptbildschirm, maßstabsgetreu: welche Zonen deine Einträge nutzen, was gerade gehalten wird, gestrichelt der gewählte Eintrag. Unten die Taskleiste.",
-    "en": "Your main screen to scale: the zones your entries use, what is held right now, dashed the chosen entry. At the bottom the taskbar."
+    "de": "Dein Hauptbildschirm, maßstabsgetreu: welche Zonen deine Einträge nutzen, was gerade gehalten wird, gestrichelt der gewählte Eintrag. Der schmale Streifen ist die Taskleiste.",
+    "en": "Your main screen to scale: the zones your entries use, what is held right now, dashed the chosen entry. The narrow strip is the taskbar."
   },
 
   "game.stopped": {

@@ -22,7 +22,7 @@ mod zones;
 use kit::app::{self, Program};
 use kit::page::{Area, Builder, Item, Look, Picture, Screen, Tile};
 use kit::proto::{Health, Status, Tray};
-use kit::{process, t};
+use kit::t;
 use serde::{Deserialize, Serialize};
 
 use watcher::{GameState, Report, Taken};
@@ -300,12 +300,12 @@ impl Program for Zones {
     const META: kit::Meta = kit::meta!();
 
     fn page(&self, p: &mut Builder, s: &Settings) {
-        // While it runs, the Toolbox's frame shows the status line above the page.
-        if !self.running {
-            p.section(t!("page.status"), |p| p.text(t!("page.stopped")));
-        }
         let now = now();
         p.tiles(self.tiles(s, now));
+        // The frame around the page says that it does not run, and has the button; here only what that means.
+        if !self.running {
+            p.text(t!("page.stopped"));
+        }
         p.screen(self.screen_block(s));
         let zones = |g: &Game| -> Vec<(Zone, String, String, Picture)> {
             Zone::ALL
@@ -325,7 +325,8 @@ impl Program for Zones {
             l.add(t!("page.add.button"), |p| {
                 p.text(t!("page.add.text"));
                 if self.windows.is_empty() {
-                    p.text(t!("page.add.none"));
+                    // Stopped, no worker has looked which windows are open.
+                    p.text(if self.running { t!("page.add.none") } else { t!("page.add.stopped") });
                 }
                 for w in &self.windows {
                     p.buttons(|b| {
@@ -377,7 +378,7 @@ impl Program for Zones {
                         } else if self.running && g.enabled && self.state(g) != GameState::NotRunning {
                             b.button(t!("game.release"), &format!("release:{}", g.exe));
                         }
-                        b.button(t!("game.remove"), &format!("remove:{}", g.exe));
+                        b.danger(t!("game.remove"), &format!("remove:{}", g.exe), t!("game.remove.ask", game = title(g)));
                     });
                 });
             }
@@ -409,11 +410,7 @@ impl Program for Zones {
             let s = self.screen;
             let (c, w) = (Zone::Center.rect(s, &Custom::default()), Zone::Wide.rect(s, &Custom::default()));
             p.text(t!("page.guide.text", sw = s.w, sh = s.h, w169 = c.w, h169 = c.h, w219 = w.w, h219 = w.h));
-        });
-        p.section_closed(t!("page.advanced"), |p| {
-            p.buttons(|b| {
-                b.button(t!("page.open_log"), "open_log").button(t!("page.open_settings"), "open_settings");
-            });
+            p.text(t!("page.guide.pc"));
         });
     }
 
@@ -493,12 +490,6 @@ impl Program for Zones {
             "refresh" => {
                 self.windows = watcher::addable(win::windows(), s);
             }
-            "open_log" => {
-                process::open(&app::data_dir().join("log.txt").to_string_lossy());
-            }
-            "open_settings" => {
-                process::open(&app::data_dir().join("settings.json").to_string_lossy());
-            }
             _ => {}
         }
         None
@@ -563,15 +554,17 @@ mod tests {
         let mut z = zones(false);
         let s = Settings { games: vec![rayman()], ..Settings::default() };
         let text = page(&z, &s);
-        assert!(text.contains("Stopped") && text.contains("2560×1440") && !text.contains("play:"));
+        assert!(text.contains("No window is being placed right now") && text.contains("2560×1440") && !text.contains("play:"));
         assert!(text.contains(r#""type":"list","key":"screen_zones.games""#) && text.contains(r#""id":"rayman legends.exe""#));
         assert!(text.contains(r#""group":"idle""#) && text.contains(r#""tags":["16:9 middle"]"#));
         assert!(!text.contains("release:"), "nothing to give back while stopped");
+        assert!(!text.contains("No suitable window is open"), "stopped, nobody has looked");
 
         z.running = true;
         z.applied(&s);
         z.report.games.insert("rayman legends.exe".into(), GameState::Held);
         let text = page(&z, &s);
+        assert!(!text.contains("No window is being placed"));
         assert!(text.contains("Held: 16:9 middle, 2560×1440") && text.contains("release:Rayman Legends.exe"));
         assert!(text.contains(r#""group":"active""#), "a held game is active");
         assert_eq!(z.status(true).text, "Holding: Rayman Legends");
@@ -592,7 +585,7 @@ mod tests {
         z.report.games.clear();
         assert_eq!(z.status(true).text, "Ready – none of your games is running");
         z.applied(&Settings::default());
-        assert!(z.status(true).text.contains("No game entered yet"));
+        assert_eq!(z.status(true).text, "No game entered yet", "the frame puts \"Running\" before it");
         assert_eq!(z.status(false), Status::default());
         // A key taken by another program, a window moved with a key.
         z.report.taken_keys.extend(["←".into(), "↑".into()]);
@@ -605,6 +598,42 @@ mod tests {
         kit::i18n::set_language("de");
         assert_eq!(KeySet::WinCtrlAlt.name(), "Win+Strg+Alt");
         kit::i18n::set_language("en");
+    }
+
+    /// The order of the page: what it is there for first, "Good to know" folded and last. Log, settings file and the
+    /// state are the frame's (Toolbox\DESIGN.md 4.4).
+    #[test]
+    fn good_to_know_comes_last() {
+        use kit::page::Block;
+        for running in [false, true] {
+            let z = zones(running);
+            let s = Settings { games: vec![rayman()], ..Settings::default() };
+            let v = serde_json::to_value(&s).unwrap();
+            let mut b = Builder::new(&v);
+            z.page(&mut b, &s);
+            let blocks = b.finish().blocks;
+            assert!(matches!(blocks[0], Block::Tiles { .. }));
+            let sections: Vec<(&str, bool)> = blocks.iter().filter_map(|b| if let Block::Section { title, open, .. } = b { Some((title.as_str(), *open)) } else { None }).collect();
+            assert_eq!(sections, [("Working beside the game", true), ("Keys", false), ("Good to know", false)]);
+            assert!(matches!(blocks.last(), Some(Block::Section { .. })));
+        }
+    }
+
+    /// Removing an entry asks, names the game and says what happens to its window.
+    #[test]
+    fn removing_asks_first() {
+        use kit::page::{Block, ButtonLook};
+        let z = zones(true);
+        let s = Settings { games: vec![rayman()], ..Settings::default() };
+        let v = serde_json::to_value(&s).unwrap();
+        let mut b = Builder::new(&v);
+        z.page(&mut b, &s);
+        let blocks = b.finish().blocks;
+        let list = blocks.iter().find_map(|b| if let Block::List(l) = b { Some(l) } else { None }).unwrap();
+        let buttons = list.items[0].blocks.iter().find_map(|b| if let Block::Buttons { buttons } = b { Some(buttons) } else { None }).unwrap();
+        let remove = buttons.iter().find(|b| b.action == "remove:Rayman Legends.exe").unwrap();
+        assert_eq!(remove.look, ButtonLook::Danger);
+        assert!(remove.confirm.contains("“Rayman Legends”") && remove.confirm.contains("frame"), "{}", remove.confirm);
     }
 
     #[test]
