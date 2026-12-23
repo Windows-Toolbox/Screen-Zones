@@ -35,8 +35,22 @@ it properly myself.
 
 ## What it needs
 
-- Windows 10 or 11, 64-bit.
+- Windows 11, 64-bit. Windows 10 should work but has not been tested, nor have virtual PCs and remote desktops. If **Smart App Control**
+  is on in Windows 11, it may block the program, because it is not signed.
 - Games that have a windowed mode.
+
+## Kurz auf Deutsch
+
+Setzt Spiele und Programme ohne Rahmen in einen festen Bereich des Bildschirms und hält sie dort – gedacht für breite Monitore. Das Programm gibt es ganz auf Deutsch, es läuft allein oder in der
+[Windows Toolbox](https://github.com/Windows-Toolbox/Toolbox).
+
+1. In der Toolbox unter **Programme holen** Screen Zones wählen – oder das Zip von der
+   [Release-Seite](https://github.com/Windows-Toolbox/Screen-Zones/releases) laden, in einen eigenen Ordner entpacken (nicht unter *Programme*) und
+   `ScreenZones.exe` doppelklicken. Warnt Windows beim ersten Start: *Weitere Informationen → Trotzdem ausführen*.
+2. Das Programm starten, dein Spiel öffnen und im Spiel den Fenstermodus wählen.
+3. **+ Spiel hinzufügen** klicken, das Spiel wählen und in seinem Eintrag die **Zone** einstellen.
+
+Zum Entfernen: „Mit Windows starten“ ausschalten, das Programm beenden und seinen Ordner löschen.
 
 ## First steps
 
@@ -49,6 +63,8 @@ it properly myself.
 
 ## Good to know
 
+- **No icon in the taskbar?** The switch **Icon in the taskbar** on the program's page turns it off and on. Without it you reach the
+  program through the Toolbox or with a double-click on its exe.
 - The picture is not scaled: the game draws at the size of its window. So set the zone's size in the game.
 - Exclusive fullscreen is not redirected: the game needs a windowed mode.
 - A game that runs as administrator cannot be changed by a normal program. Its entry says so.
