@@ -706,7 +706,7 @@ mod tests {
         z.report.games.insert("citrix.exe".into(), GameState::Held);
         let tiles = z.tiles(&s, 1000);
         assert_eq!((tiles[0].value.as_str(), tiles[0].text.as_str()), ("Citrix", "Right half · 2560×1440 · in front of the taskbar"));
-        assert_eq!((tiles[1].value.as_str(), tiles[1].text.as_str()), ("3", "3 switched on · 1 keep the mouse"));
+        assert_eq!((tiles[1].value.as_str(), tiles[1].text.as_str()), ("3", "3 switched on · 1 hold the mouse"));
         assert_eq!(tiles[2].value, "AC", "the running one does not count as last played");
         assert_eq!((tiles[3].value.as_str(), tiles[3].text.as_str()), ("Ctrl+Alt", "← ↓ → zone · ↑ frame back"));
 

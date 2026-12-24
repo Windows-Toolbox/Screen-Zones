@@ -2,7 +2,7 @@
 
 ## What this program does to your PC
 
-**Rights.** It needs no administrator rights, installs no driver and no service.
+**Rights.** It needs no admin rights, installs no driver and no service.
 
 **Other programs' windows.** While it runs, Windows tells it when a window appears, moves, becomes active or goes. It looks at which
 program a window belongs to, and it changes the frame, size, place and order of the windows you have entered or moved with its keys.

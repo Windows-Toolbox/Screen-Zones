@@ -136,7 +136,7 @@ on purpose (why)
 Not built yet:
 
 - **Special cases**: games running as administrator (the program started through a task with admin rights), detecting
-  exclusive fullscreen and saying so. (Own zones: built 2026-11-28 – zone “Own” with a typed aspect ratio such as
+  exclusive fullscreen and saying so. (Own zones: built 2026-11-28 – zone “Custom” with a typed aspect ratio such as
   32:9 or 4:3 and left/middle/right; fixed pixels were left out on purpose, they only fit one screen.)
 - **Which screen** (decided 2026-12-22, instead of a screen per game): one choice for all of Screen Zones – “Automatic”
   (the screen the game opens on, as today) or one screen from a list of all connected ones, with name and size. Screens

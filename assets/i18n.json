@@ -17,8 +17,8 @@
     "en": "The game does not take the size – set windowed mode at {w}×{h} in the game. It is tried up to twice more by itself, and each time you switch to the game."
   },
   "game.denied": {
-    "de": "Das Spiel läuft mit Administratorrechten – Windows lässt ein normales Programm nicht an sein Fenster. Spiel ohne „Als Administrator ausführen“ starten.",
-    "en": "The game runs with administrator rights – Windows does not let a normal program touch its window. Start the game without “Run as administrator”."
+    "de": "Das Spiel läuft mit Admin-Rechten – Windows lässt ein normales Programm nicht an sein Fenster. Spiel ohne „Als Administrator ausführen“ starten.",
+    "en": "The game runs with admin rights – Windows does not let a normal program touch its window. Start the game without “Run as administrator”."
   },
   "game.minimized": { "de": "Minimiert – wird beim Wiederherstellen neu gesetzt", "en": "Minimised – placed again when it is restored" },
   "game.released": {
@@ -37,7 +37,7 @@
     "de": "Einmal im Spiel einstellen: Fenstermodus mit {w}×{h} (auf dem Hauptbildschirm).",
     "en": "Set once in the game: windowed mode at {w}×{h} (on the main screen)."
   },
-  "game.enabled": { "de": "Aktiv", "en": "Active" },
+  "game.enabled": { "de": "Eingeschaltet", "en": "Switched on" },
   "game.borderless": { "de": "Rahmen entfernen", "en": "Remove the frame" },
   "game.on_top": { "de": "Vor der Taskleiste", "en": "In front of the taskbar" },
   "game.mouse": {
@@ -87,12 +87,12 @@
 
   "page.guide": { "de": "Gut zu wissen", "en": "Good to know" },
   "page.guide.text": {
-    "de": "Dein Hauptbildschirm hat {sw}×{sh}. Die Zonen 16:9 sind darauf {w169}×{h169} groß, 21:9 Mitte {w219}×{h219}, die Hälften je die halbe Breite. Ein Spiel liegt auf dem Bildschirm, auf dem sein Fenster aufgeht.\n\n•  Im Spiel Fenstermodus einstellen (nicht Vollbild) und als Auflösung die Größe der Zone – das Programm vergrößert das Bild nicht, das Spiel zeichnet in der Größe seines Fensters.\n•  Daneben bleibt der Desktop sichtbar und benutzbar. Solange das Spiel aktiv ist, liegt es vor der Taskleiste; ein Klick daneben nimmt das zurück (außer „Spiel bleibt vor der Taskleiste“ ist eingeschaltet).\n•  Bringt das Spiel seinen Rahmen zurück (z. B. nach dem Ändern der Optionen), wird er wieder entfernt.\n•  „Stoppen“, „Beenden“ und das Entfernen oder Ausschalten eines Eintrags geben dem Fenster seinen Rahmen und seinen alten Platz zurück.\n•  Es werden nur die normalen Fensterfunktionen von Windows benutzt, in das Spiel wird nichts eingeschleust – dieselbe Technik wie bei Borderless Gaming. Bei Spielen mit Kernel-Anti-Cheat gibt es trotzdem keine Garantie.\n•  Spiele, die mit Administratorrechten laufen, kann ein normales Programm nicht verändern – der Eintrag sagt es dann.",
-    "en": "Your main screen is {sw}×{sh}. On it the 16:9 zones are {w169}×{h169}, 21:9 middle {w219}×{h219}, the halves half the width each. A game lies on the screen its window opens on.\n\n•  Set windowed mode in the game (not fullscreen) and the zone's size as its resolution – the program does not scale the picture, the game draws at the size of its window.\n•  The desktop next to it stays visible and usable. While the game is active it lies in front of the taskbar; a click elsewhere takes that back (unless “The game stays in front of the taskbar” is switched on).\n•  If the game brings its frame back (e.g. after changing its options), it is removed again.\n•  “Stop”, “Quit” and removing or switching off an entry give the window its frame and its old place back.\n•  Only the normal window functions of Windows are used, nothing is injected into the game – the same technique as Borderless Gaming. For games with kernel anti-cheat there is still no guarantee.\n•  Games that run with administrator rights cannot be changed by a normal program – the entry then says so."
+    "de": "Dein Hauptbildschirm hat {sw}×{sh}. Die Zonen 16:9 sind darauf {w169}×{h169} groß, 21:9 Mitte {w219}×{h219}, die Hälften je die halbe Breite. Ein Spiel liegt auf dem Bildschirm, auf dem sein Fenster aufgeht.\n\n•  Im Spiel Fenstermodus einstellen (nicht Vollbild) und als Auflösung die Größe der Zone – das Programm vergrößert das Bild nicht, das Spiel zeichnet in der Größe seines Fensters.\n•  Daneben bleibt der Desktop sichtbar und benutzbar. Ist „Vor der Taskleiste“ eingeschaltet, liegt das Spiel vor der Taskleiste, solange es aktiv ist; ein Klick daneben nimmt das zurück (außer „Spiel bleibt vor der Taskleiste, auch wenn du daneben arbeitest“ ist eingeschaltet).\n•  Bringt das Spiel seinen Rahmen zurück (z. B. nach dem Ändern der Optionen), wird er wieder entfernt.\n•  „Stoppen“, „Beenden“ und das Entfernen oder Ausschalten eines Eintrags geben dem Fenster seinen Rahmen und seinen alten Platz zurück.\n•  Es werden nur die normalen Fensterfunktionen von Windows benutzt, in das Spiel wird nichts eingeschleust – dieselbe Technik wie bei Borderless Gaming. Bei Spielen mit Kernel-Anti-Cheat gibt es trotzdem keine Garantie.\n•  Spiele, die mit Admin-Rechten laufen, kann ein normales Programm nicht verändern – der Eintrag sagt es dann.",
+    "en": "Your main screen is {sw}×{sh}. On it the 16:9 zones are {w169}×{h169}, 21:9 middle {w219}×{h219}, the halves half the width each. A game lies on the screen its window opens on.\n\n•  Set windowed mode in the game (not fullscreen) and the zone's size as its resolution – the program does not scale the picture, the game draws at the size of its window.\n•  The desktop next to it stays visible and usable. With “In front of the taskbar” switched on, the game lies in front of the taskbar while it is active; a click elsewhere takes that back (unless “The game stays in front of the taskbar while you work beside it” is switched on).\n•  If the game brings its frame back (e.g. after changing its options), it is removed again.\n•  “Stop”, “Quit” and removing or switching off an entry give the window its frame and its old place back.\n•  Only the normal window functions of Windows are used, nothing is injected into the game – the same technique as Borderless Gaming. For games with kernel anti-cheat there is still no guarantee.\n•  Games that run with admin rights cannot be changed by a normal program – the entry then says so."
   },
   "page.guide.pc": {
-    "de": "Was dieses Programm an deinem PC tut:\n\n•  Es braucht keine Administratorrechte, keinen Treiber und keinen Dienst.\n•  Es ändert Rahmen, Größe und Platz der Fenster, die du eingetragen hast oder mit den Tasten verschiebst. „Stoppen“ und „Beenden“ machen das rückgängig.\n•  Nur wenn du es einschaltest: Es hält die Maus im Fenster eines Spiels, belegt Tastenkombinationen oder startet mit Windows.\n•  Ins Internet geht das Programm nur, wenn du nach Updates suchst (GitHub).\n•  Einstellungen und Protokoll liegen im Ordner „data“ neben dem Programm. Im Protokoll stehen Programmnamen und Fenstergrößen, keine Fenstertitel.",
-    "en": "What this program does to your PC:\n\n•  It needs no administrator rights, no driver and no service.\n•  It changes the frame, size and place of the windows you have entered or move with the keys. “Stop” and “Quit” undo that.\n•  Only if you switch it on: it keeps the mouse in a game's window, uses key combinations, or starts with Windows.\n•  The program goes online only when you check for updates (GitHub).\n•  Settings and log are in the folder “data” next to the program. The log holds program names and window sizes, no window titles."
+    "de": "Was dieses Programm an deinem PC tut:\n\n•  Es braucht keine Admin-Rechte, keinen Treiber und keinen Dienst.\n•  Es ändert Rahmen, Größe und Platz der Fenster, die du eingetragen hast oder mit den Tasten verschiebst. „Stoppen“ und „Beenden“ machen das rückgängig.\n•  Nur wenn du es einschaltest: Es hält die Maus im Fenster eines Spiels, belegt Tastenkombinationen oder startet mit Windows.\n•  Ins Internet geht das Programm nur, wenn du nach Updates suchst (GitHub).\n•  Einstellungen und Protokoll liegen im Ordner „data“ neben dem Programm. Im Protokoll stehen Programmnamen und Fenstergrößen, keine Fenstertitel.",
+    "en": "What this program does to your PC:\n\n•  It needs no admin rights, no driver and no service.\n•  It changes the frame, size and place of the windows you have entered or move with the keys. “Stop” and “Quit” undo that.\n•  Only if you switch it on: it keeps the mouse in a game's window, uses key combinations, or starts with Windows.\n•  The program goes online only when you check for updates (GitHub).\n•  Settings and log are in the folder “data” next to the program. The log holds program names and window sizes, no window titles."
   },
 
   "toast.already": { "de": "{exe} ist schon eingetragen.", "en": "{exe} is already entered." },
@@ -110,13 +110,13 @@
   "zone.left_half": { "de": "Linke Hälfte", "en": "Left half" },
   "zone.right_half": { "de": "Rechte Hälfte", "en": "Right half" },
   "zone.full": { "de": "Ganzer Bildschirm", "en": "Whole screen" },
-  "zone.custom": { "de": "Eigene", "en": "Own" },
-  "zone.custom.named": { "de": "Eigene {ratio} {at}", "en": "Own {ratio} {at}" },
-  "zone.custom.bad": { "de": "Eigene (Verhältnis ungültig)", "en": "Own (ratio not readable)" },
+  "zone.custom": { "de": "Eigene", "en": "Custom" },
+  "zone.custom.named": { "de": "Eigene {ratio} {at}", "en": "Custom {ratio} {at}" },
+  "zone.custom.bad": { "de": "Eigene (Verhältnis ungültig)", "en": "Custom (ratio not readable)" },
   "anchor.start": { "de": "links", "en": "left" },
   "anchor.middle": { "de": "Mitte", "en": "middle" },
   "anchor.end": { "de": "rechts", "en": "right" },
-  "game.custom.ratio": { "de": "Seitenverhältnis (z. B. 32:9, 4:3, 1.85:1)", "en": "Aspect ratio (e.g. 32:9, 4:3, 1.85:1)" },
+  "game.custom.ratio": { "de": "Seitenverhältnis (z. B. 32:9, 4:3, 1,85:1)", "en": "Aspect ratio (e.g. 32:9, 4:3, 1.85:1)" },
   "game.custom.bad": { "de": "Zwei positive Zahlen wie 4:3 eingeben – bis dahin gilt 16:9.", "en": "Type two positive numbers such as 4:3 – until then 16:9 is used." },
   "game.custom.at": { "de": "Lage", "en": "Position" },
   "group.active": { "de": "Läuft gerade", "en": "Running" },
@@ -152,7 +152,7 @@
     "en": "What Screen Zones holds in its zone right now. Several running games are listed side by side."
   },
   "tile.entries": { "de": "Einträge", "en": "Entries" },
-  "tile.entries.text": { "de": "{on} eingeschaltet · {mouse} mit Maus festhalten", "en": "{on} switched on · {mouse} keep the mouse" },
+  "tile.entries.text": { "de": "{on} eingeschaltet · {mouse} mit Maus festhalten", "en": "{on} switched on · {mouse} hold the mouse" },
   "tile.entries.hint": { "de": "Wie viele Spiele und Programme eingetragen sind.", "en": "How many games and programs are entered." },
   "tile.last": { "de": "Zuletzt gespielt", "en": "Last played" },
   "tile.last.none": { "de": "Noch keins", "en": "None yet" },
