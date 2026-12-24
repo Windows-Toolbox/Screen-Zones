@@ -1,8 +1,8 @@
 # Changelog
 
-## 1.0.0
+## 2.0.0
 
-First public version.
+The first version made for everybody.
 
 - Puts games and programs without a frame into a fixed area of the screen, by itself at every start.
 - Zones for wide screens: halves, 16:9 left, middle or right, 21:9 middle, the whole screen, or an aspect ratio of your own.
